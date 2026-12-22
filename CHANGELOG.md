@@ -10,6 +10,7 @@ On the `main` branch, not yet on PyPI. Help texts mark these options with `v0.6.
 
 ### Added
 - **Latency in stored runs:** `openbench runs show` prints a `Latency` line after `Est. cost` with the run's median and 95th-percentile request latency in ms, read the same way as `runs compare`, or `unavailable` when the run has no usable latency data. `--format json` is unchanged (#444, #449).
+- **`openbench run --max-cost LIMIT`:** checks the pre-run estimated cost ceiling before making any model request and exits with code 2 if it exceeds `LIMIT` or if no prices are configured; with `--dry-run`, reports whether the ceiling is within `LIMIT` (#358, #366).
 - **Preference reports:** `openbench preferences analyze --format html` or `--output prefs.html` (also `.htm`) writes a self-contained, unblinded report with win rates, confidence intervals, agreement and optional Bradley-Terry ratings (#440, #448).
 - **`exact_match` accepted answers:** an optional `metadata.accepted_answers` list of non-empty strings lets `exact_match` also accept any listed answer, normalised the same way as `expected_answer`, and records the answer that matched as `matched_answer` in the item details (#360, #365).
 - **Run comparisons (latency and cost per item):** `openbench runs compare` now shows median and 95th-percentile latency (in ms) and estimated cost per scored item for each run across text, JSON, Markdown, CSV and HTML reports. Missing values show as `n/a`, or `null` in JSON; CSV puts the currency in its own `cost_per_item_currency` column (#428, #436).
