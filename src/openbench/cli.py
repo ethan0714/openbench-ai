@@ -2588,12 +2588,9 @@ def _latency_line(perf: Any) -> str:
     from openbench.performance import extract_run_latency_and_cost_per_item
 
     stats = extract_run_latency_and_cost_per_item(perf, 0)
-    median_ms, p95_ms = stats["median_latency_ms"], stats["p95_latency_ms"]
-    if median_ms is None and p95_ms is None:
+    if stats["median_latency_ms"] is None and stats["p95_latency_ms"] is None:
         return "unavailable"
-    median_text = f"{stats['median_latency_csv']} ms" if median_ms is not None else "unavailable"
-    p95_text = f"{stats['p95_latency_csv']} ms" if p95_ms is not None else "unavailable"
-    return f"median {median_text}, p95 {p95_text}"
+    return f"median {stats['median_latency_text']}, p95 {stats['p95_latency_text']}"
 
 
 def _handle_runs(args: argparse.Namespace) -> int:

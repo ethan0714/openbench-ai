@@ -66,7 +66,7 @@ def test_runs_show_latency_unavailable_without_performance_json(tmp_path, capsys
 def test_runs_show_latency_with_only_median(tmp_path, capsys):
     exp, run_dir, run_id = _make_run(tmp_path)
     _write_latency(run_dir, {"available": True, "median_ms": 3.0})
-    assert "Latency       : median 3 ms, p95 unavailable" in _show(exp, run_id, capsys)
+    assert "Latency       : median 3 ms, p95 n/a" in _show(exp, run_id, capsys)
 
 
 def test_runs_show_json_output_is_unchanged(tmp_path, capsys):
