@@ -2580,6 +2580,22 @@ def _performance_lines(perf: Any) -> tuple[str, str]:
     return format_performance_lines(perf)
 
 
+def _latency_line(perf: Any) -> str:
+    """Median and 95th-percentile request latency text for `runs show`.
+
+    Reads the values with the same helper as `runs compare`, so both commands agree.
+    """
+    from openbench.performance import extract_run_latency_and_cost_per_item
+
+    stats = extract_run_latency_and_cost_per_item(perf, 0)
+    median_ms, p95_ms = stats["median_latency_ms"], stats["p95_latency_ms"]
+    if median_ms is None and p95_ms is None:
+        return "unavailable"
+    median_text = f"{stats['median_latency_csv']} ms" if median_ms is not None else "unavailable"
+    p95_text = f"{stats['p95_latency_csv']} ms" if p95_ms is not None else "unavailable"
+    return f"median {median_text}, p95 {p95_text}"
+
+
 def _handle_runs(args: argparse.Namespace) -> int:
     """Execute `openbench runs list|show|verify|resume|compare`."""
     if not args.runs_action:
@@ -2643,6 +2659,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
         tokens_line, cost_line = _performance_lines(details.get("performance"))
         print(f"  Tokens        : {tokens_line}")
         print(f"  Est. cost     : {cost_line}")
+        print(f"  Latency       : {_latency_line(details.get('performance'))}")
         print(f"  Scores        : {exp['aggregate_scores']}")
         print(f"  Integrity     : {'VALID' if integ['valid'] else 'INVALID'}")
         print(f"  Run Directory : {exp['run_dir']}")
