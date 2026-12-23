@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
+import stat
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -186,6 +188,37 @@ class ExperimentManager:
             # Unsafe IDs are reported as unknown runs (never resolved outside the root).
             raise KeyError(str(exc)) from exc
         return self.root / folder_name
+
+    def validate_run_for_deletion(self, run_id: str) -> ExperimentRecord:
+        """Validate a stored run before deleting it, without changing any files."""
+        path = self._run_dir(run_id)
+        is_junction = getattr(path, "is_junction", lambda: False)
+        if (path.is_symlink() or is_junction() or not path.is_dir()
+                or path.resolve().parent != self.root.resolve()):
+            raise KeyError(f"Run {run_id!r} is not a real directory directly inside the runs root")
+        attributes = getattr(path.lstat(), "st_file_attributes", 0)
+        if attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+            raise KeyError(f"Run {run_id!r} is a reparse point")
+        record = self.load_run_record(run_id)
+        if record.repeat_group_id:
+            validate_repeat_group_id(record.repeat_group_id)
+            index_tmp = self._group_index_path(record.repeat_group_id).with_suffix(".json.tmp")
+            if index_tmp.is_symlink() or getattr(index_tmp, "is_junction", lambda: False)():
+                raise KeyError(f"Group index temporary file {index_tmp} is a link")
+            if index_tmp.exists() and getattr(index_tmp.lstat(), "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+                raise KeyError(f"Group index temporary file {index_tmp} is a reparse point")
+        return record
+
+    def delete_run(self, run_id: str) -> None:
+        """Delete a validated run and rebuild its repeat-group index, if any."""
+        record = self.validate_run_for_deletion(run_id)
+        group_id = record.repeat_group_id
+        if group_id and self._read_group_index(group_id) is None:
+            # Preserve the planned count if this is the last member and the index was missing.
+            self.rebuild_group_index(group_id)
+        shutil.rmtree(self._run_dir(run_id))
+        if group_id:
+            self.rebuild_group_index(group_id)
 
     def _group_index_path(self, repeat_group_id: str) -> Path:
         validate_repeat_group_id(repeat_group_id)

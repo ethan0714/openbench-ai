@@ -52,4 +52,6 @@ New runs record a `lineage` block in `config.json` and `reproducibility.json` (s
 
 `openbench run --repetitions N` creates a repeat group (`grp_<id>`) with a rebuildable index file `experiments/grp_<id>.json`. `runs list --group`, `runs show grp_...`, `runs verify grp_...` and `runs resume grp_...` operate on groups.
 
+Use `openbench runs delete RUN_ID [RUN_ID ...]` to remove stored runs. It lists the runs and asks for confirmation; use `--yes` for non-interactive deletion. All IDs are checked before deletion, and repeat-group indexes are rebuilt for deleted members.
+
 v0.3.x runs remain readable and are never rewritten. See [repeated_runs.md](repeated_runs.md) and [reproducibility.md](reproducibility.md).

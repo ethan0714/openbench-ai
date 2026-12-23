@@ -657,6 +657,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runs_subparsers = runs_parser.add_subparsers(dest="runs_action")
 
+    runs_delete_p = runs_subparsers.add_parser("delete", help="Delete stored experiment runs.")
+    runs_delete_p.add_argument("run_ids", nargs="+", metavar="RUN_ID", help="Run IDs to delete.")
+    runs_delete_p.add_argument("--yes", action="store_true", help="Delete without interactive confirmation.")
+    runs_delete_p.add_argument("--experiments-dir", type=str, default=None,
+                               help="Directory holding the experiment runs (default: experiments).")
+
     runs_list_p = runs_subparsers.add_parser("list", help="List stored experiment runs.")
     runs_list_p.add_argument(
         "--experiments-dir", type=str, default=None, help="Directory holding the experiment runs (default: experiments)."
@@ -2687,10 +2693,42 @@ def _latency_line(perf: Any) -> str:
 def _handle_runs(args: argparse.Namespace) -> int:
     """Execute `openbench runs list|show|verify|resume|compare`."""
     if not args.runs_action:
-        print("Error: Specify a runs subcommand (list, show, verify, resume, compare).", file=sys.stderr)
+        print("Error: Specify a runs subcommand (list, show, verify, resume, compare, delete).", file=sys.stderr)
         return 2
 
     manager = ExperimentManager(experiments_root=getattr(args, "experiments_dir", None))
+
+    if args.runs_action == "delete":
+        try:
+            records = [manager.validate_run_for_deletion(run_id) for run_id in args.run_ids]
+            paths = [manager._run_dir(run_id) for run_id in args.run_ids]
+            if len({os.path.normcase(str(path.absolute())) for path in paths}) != len(paths):
+                raise ValueError("Each run may be specified only once")
+        except (KeyError, ValueError, OpenBenchError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print("Runs to delete:")
+        for path in paths:
+            print(f"  {path.name}")
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print("Error: non-interactive deletion requires --yes.", file=sys.stderr)
+                return 1
+            try:
+                answer = input("Delete these runs? [y/N] ").strip().lower()
+            except EOFError:
+                answer = ""
+            if answer not in {"y", "yes"}:
+                print("Deletion cancelled.")
+                return 0
+        try:
+            for run_id in args.run_ids:
+                manager.delete_run(run_id)
+        except (KeyError, ValueError, OpenBenchError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Deleted {len(records)} run(s).")
+        return 0
 
     from openbench.lineage import is_repeat_group_id
 

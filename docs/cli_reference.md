@@ -168,6 +168,16 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 
 Manage, inspect, verify, resume, and compare experiment runs.
 
+## `openbench runs delete`
+
+Delete stored experiment runs.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `run_ids` | yes |  |  | Run IDs to delete. |
+| `--yes` |  |  |  | Delete without interactive confirmation. |
+| `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
+
 ## `openbench runs list`
 
 List stored experiment runs.
