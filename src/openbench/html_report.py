@@ -745,6 +745,40 @@ def render_preferences_html(p: dict[str, Any]) -> str:
     return _page(title, "".join(body))
 
 
+def render_audit_html(p: dict[str, Any]) -> str:
+    """Render a read-only dataset or experiment audit, escaping all displayed values."""
+    title = f"OpenBench AI quality audit ({p['kind']})"
+    subject = p["subject"]
+    subject_name = subject.get("path") or subject.get("run_id") or subject.get("repeat_group_id")
+    summary = p["summary"]
+    rows = [
+        [
+            f["check_id"], f["severity"], f["title"],
+            " ".join(f["record_ids"] + f["run_ids"]), f.get("classification") or "",
+            f["message"], f.get("remediation") or "",
+        ]
+        for f in p["findings"]
+    ]
+    body = [
+        f"<h1>{esc(title)}</h1>",
+        f"<p>Subject: {esc(subject_name)}</p>",
+        f"<p>Findings: {esc(summary['errors'])} error(s), {esc(summary['warnings'])} warning(s), "
+        f"{esc(summary['info'])} info</p>",
+        f'<p class="banner">{esc(p["non_mutation"])}</p>',
+        "<h2>Findings</h2>",
+        _table(
+            [
+                "Check", "Severity", "Title", "Records / runs", "Classification", "Message",
+                "Remediation",
+            ],
+            rows,
+        ),
+        "<h2>Parameters</h2>",
+        _table(["Parameter", "Value"], [[k, v] for k, v in p["parameters"].items()]),
+    ]
+    return _page(title, "".join(body))
+
+
 def render_judge_html(p: dict[str, Any]) -> str:
     """Render a stored pairwise judge result without calling the provider."""
     j = p["judge"]

@@ -8,8 +8,9 @@ openbench validate-dataset my.jsonl --quality-checks --metrics exact_match f1 --
 openbench runs verify run_<id> --quality-checks          # or grp_<id>
 ```
 
-Unless you pass `--format`, the dataset audit writes Markdown for `.md` or `.markdown`, CSV for `.csv`, and JSON for all other filenames.
-For `runs verify --quality-checks --audit-output <file>`, the written audit uses the same extension rules (`.md`/`.markdown` for Markdown, `.csv` for CSV, and `.json` or other extensions for JSON).
+Unless you pass `--format`, the dataset audit writes Markdown for `.md` or `.markdown`, CSV for `.csv`, HTML for `.html` or `.htm`, and JSON for all other filenames.
+For `runs verify --quality-checks --audit-output <file>`, the written audit uses the same extension rules; `runs verify --format json` still controls stdout independently of the audit file.
+HTML audits are self-contained pages with the findings, remediation and parameters, without scripts or external assets.
 Without `--quality-checks`, `validate-dataset` runs normal validation and prints a note to stderr if you pass `--output` or `--format`.
 
 Each finding has a stable check ID, a severity (`error`, `warning` or `info`), a title, an explanation, the affected record or run IDs, a suggested remediation, details and, for reviewed records, a classification.

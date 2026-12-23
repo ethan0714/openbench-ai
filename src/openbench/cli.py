@@ -161,9 +161,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.4.0: with --quality-checks, write the audit report to this file.",
     )
     val_parser.add_argument(
-        "--format", choices=["json", "markdown", "csv"], default=None,
+        "--format", choices=["json", "markdown", "csv", "html"], default=None,
         help="v0.4.0: with --quality-checks, override the format inferred from --output "
-             "(.md or .markdown for Markdown, .csv for CSV, otherwise JSON).",
+             "(.md or .markdown for Markdown, .csv for CSV, .html or .htm for HTML, otherwise JSON). "
+             "v0.6.0: HTML writes a self-contained audit.",
     )
     val_parser.add_argument("--near-duplicate-threshold", type=float, default=0.85, help="v0.4.0: DQ003 Jaccard threshold.")
     val_parser.add_argument("--metrics", nargs="+", default=None, help="v0.4.0: metric names to check (DQ008).")
@@ -716,7 +717,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--audit-output",
         type=str,
         default=None,
-        help="v0.4.0: with --quality-checks, write the audit report here (.md, .csv, or .json).",
+        help="v0.4.0: with --quality-checks, write the audit report here "
+             "(.md or .markdown, .csv, .html or .htm, otherwise JSON). "
+             "v0.6.0: HTML writes a self-contained audit.",
     )
 
     runs_resume_p = runs_subparsers.add_parser(
@@ -1641,7 +1644,7 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
     _print_audit_summary(payload, args.dataset_path)
     if args.output:
         output_format = args.format or _format_from_output_extension(
-            args.output, ("json", "markdown", "csv"), default="json",
+            args.output, ("json", "markdown", "csv", "html"), default="json",
         )
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -3098,7 +3101,7 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         _print_audit_summary(payload, args.run_id)
     if args.audit_output:
         audit_format = _format_from_output_extension(
-            args.audit_output, ("json", "markdown", "csv"), default="json",
+            args.audit_output, ("json", "markdown", "csv", "html"), default="json",
         )
         out = validate_safe_output_path(args.audit_output)
         out.parent.mkdir(parents=True, exist_ok=True)

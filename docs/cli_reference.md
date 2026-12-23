@@ -12,7 +12,7 @@ Validate a JSONL dataset file or directory of JSONL files.
 | `dataset_path` | yes |  |  | Path to a JSONL dataset file or directory. |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the read-only dataset quality audit (exit 1 only for error findings). |
 | `--output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report to this file. |
-| `--format` |  |  | `json`, `markdown`, `csv` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, otherwise JSON). |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, .html or .htm for HTML, otherwise JSON). v0.6.0: HTML writes a self-contained audit. |
 | `--near-duplicate-threshold` |  | `0.85` |  | *(v0.4.0)* DQ003 Jaccard threshold. |
 | `--metrics` |  |  |  | *(v0.4.0)* metric names to check (DQ008). |
 | `--near-duplicate-method` |  | `lexical` | `lexical`, `semantic` | v0.5.0: 'semantic' adds an embedding pass that finds paraphrases (needs the 'semantic' extra). |
@@ -203,7 +203,7 @@ Verify cryptographic SHA-256 artifact checksums and provenance of a run.
 | `--experiments-dir` |  |  |  | Directory holding the experiment runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | Output format (default: text). |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the experiment quality audit (EQ checks). |
-| `--audit-output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report here (.md, .csv, or .json). |
+| `--audit-output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report here (.md or .markdown, .csv, .html or .htm, otherwise JSON). v0.6.0: HTML writes a self-contained audit. |
 
 ## `openbench runs resume`
 

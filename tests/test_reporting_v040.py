@@ -4,6 +4,7 @@ redaction, provenance, old-artifact readability and no provider calls (plan F1).
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import shutil
@@ -90,6 +91,37 @@ def test_csv_outputs_neutralise_formulas(tmp_path):
     for line in text.splitlines()[1:]:
         for cell in next(csv.reader([line])):
             assert not cell.startswith(("=", "+", "@")) or cell.startswith("'")
+
+
+def test_audit_html_escapes_every_displayed_value():
+    def marker(name):
+        return f"""<script>{name}</script>&"'"""
+
+    payload = {
+        "kind": marker("kind"),
+        "subject": {"repeat_group_id": marker("subject")},
+        "summary": {"errors": 0, "warnings": 1, "info": 0},
+        "non_mutation": marker("note"),
+        "parameters": {marker("parameter key"): marker("parameter value")},
+        "findings": [{
+            "check_id": marker("check"),
+            "severity": marker("severity"),
+            "title": marker("title"),
+            "record_ids": [marker("record")],
+            "run_ids": [marker("run")],
+            "classification": marker("classification"),
+            "message": marker("message"),
+            "remediation": marker("remediation"),
+        }],
+    }
+    page = render_audit(payload, "html")
+    assert "<script" not in page.lower() and "Content-Security-Policy" in page
+    for name in (
+        "kind", "subject", "note", "parameter key", "parameter value", "check",
+        "severity", "title", "record", "run", "classification", "message", "remediation",
+    ):
+        assert html.escape(marker(name)) in page
+    assert "0 error(s), 1 warning(s), 0 info" in page
 
 
 def test_v031_csv_report_protects_formula_cells_but_keeps_numbers(tmp_path):

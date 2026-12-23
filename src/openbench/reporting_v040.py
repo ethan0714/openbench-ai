@@ -535,6 +535,10 @@ AUDIT_HEADERS = ["check_id", "severity", "title", "message", "record_ids", "run_
 
 
 def render_audit(payload: dict[str, Any], fmt_name: str) -> str:
+    if fmt_name == "html":
+        from openbench.html_report import render_audit_html
+
+        return render_audit_html(payload)
     if fmt_name == "json":
         return to_json(payload)
     rows = [[f["check_id"], f["severity"], f["title"], f["message"], " ".join(f["record_ids"]), " ".join(f["run_ids"]), f.get("classification"), f.get("remediation")] for f in payload["findings"]]

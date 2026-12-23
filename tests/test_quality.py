@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
 import random
+import re
 import shutil
 from pathlib import Path
 
@@ -346,7 +348,11 @@ def test_cli_quality_checks(tmp_path, capsys, monkeypatch):
         ("audit.CSV", [], "csv", "check_id,severity,"),
         ("audit.json", [], "json", "{"),
         ("audit.txt", [], "json", "{"),
-        ("audit.html", [], "json", "{"),
+        ("audit.html", [], "html", "<!doctype html>"),
+        ("audit.htm", [], "html", "<!doctype html>"),
+        ("audit.HTML", [], "html", "<!doctype html>"),
+        ("audit.html", ["--format", "json"], "json", "{"),
+        ("audit.json", ["--format", "html"], "html", "<!doctype html>"),
         ("audit", [], "json", "{"),
         ("audit.md", ["--format", "csv"], "csv", "check_id,severity,"),
     ],
@@ -361,6 +367,64 @@ def test_cli_dataset_audit_output_format(
     assert output.read_text(encoding="utf-8").startswith(prefix)
     message = capsys.readouterr().out.splitlines()[-1]
     assert message == f"Audit report ({expected_format}) written to: {output}"
+
+
+def _audit_html_rows(page):
+    return [
+        [html.unescape(cell) for cell in re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)]
+        for row in re.findall(r"<tr>(.*?)</tr>", page, re.DOTALL)
+    ]
+
+
+def _assert_audit_html_agrees(page, report):
+    assert "<script" not in page.lower() and "Content-Security-Policy" in page
+    assert html.escape(report["non_mutation"]) in page
+    subject = report["subject"]
+    subject_name = subject.get("path") or subject.get("run_id") or subject["repeat_group_id"]
+    assert html.escape(subject_name) in page
+    counts = report["summary"]
+    summary = f"{counts['errors']} error(s), {counts['warnings']} warning(s), {counts['info']} info"
+    assert summary in page
+    rows = _audit_html_rows(page)
+    expected_findings = [
+        [
+            f["check_id"], f["severity"], f["title"], " ".join(f["record_ids"] + f["run_ids"]),
+            f["classification"] or "", f["message"], f["remediation"],
+        ]
+        for f in report["findings"]
+    ]
+    expected_parameters = [
+        [name, "n/a" if value is None else str(value)]
+        for name, value in report["parameters"].items()
+    ]
+    assert [row for row in rows if len(row) == 7] == expected_findings
+    assert [row for row in rows if len(row) == 2] == expected_parameters
+
+
+@pytest.mark.parametrize(("case", "expected_exit"), [("warning", 0), ("clean", 0), ("error", 1)])
+def test_cli_dataset_audit_html_matches_json_and_escapes_values(tmp_path, case, expected_exit):
+    marker = """<script>synthetic-id</script>&"'"""
+    if case == "clean":
+        records = _many(40)
+    elif case == "warning":
+        records = [_rec(marker, keywords=["absent-term"]), *_many(2)]
+    else:
+        records = [_rec(marker), _rec(marker, prompt="Different prompt?"), *_many(2)]
+    dataset = _write(tmp_path / "data.jsonl", records)
+    args = ["validate-dataset", str(dataset), "--quality-checks", "--output"]
+    output_json = tmp_path / "audit.json"
+    output_html = tmp_path / "audit.html"
+    before = dataset.read_bytes()
+    assert main([*args, str(output_json)]) == expected_exit
+    assert main([*args, str(output_html)]) == expected_exit
+    report = json.loads(output_json.read_text(encoding="utf-8"))
+    page = output_html.read_text(encoding="utf-8")
+    if case == "clean":
+        assert report["findings"] == []
+    else:
+        assert report["findings"] and html.escape(marker) in page
+    _assert_audit_html_agrees(page, report)
+    assert dataset.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -385,6 +449,9 @@ def test_cli_plain_validation_explains_audit_flags(tmp_path, capsys, monkeypatch
         ("audit.csv", "csv", "check_id,severity,"),
         ("audit.json", "json", "{"),
         ("audit.txt", "json", "{"),
+        ("audit.html", "html", "<!doctype html>"),
+        ("audit.htm", "html", "<!doctype html>"),
+        ("audit.HTML", "html", "<!doctype html>"),
     ],
 )
 def test_cli_runs_verify_audit_output_format(
@@ -404,10 +471,16 @@ def test_cli_runs_verify_audit_output_format(
     assert message == f"Audit report ({expected_format}) written to: {output}"
 
 
-def test_cli_runs_verify_audit_output_json_keeps_stdout_valid(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize(
+    ("filename", "file_format"),
+    [("audit.md", "markdown"), ("audit.html", "html"), ("audit.htm", "html")],
+)
+def test_cli_runs_verify_audit_output_json_keeps_stdout_valid(
+    tmp_path, capsys, monkeypatch, filename, file_format
+):
     monkeypatch.chdir(ROOT)
     manager = _fixture_runs(tmp_path)
-    output = tmp_path / "audit.md"
+    output = tmp_path / filename
     assert main([
         "runs", "verify", "run_v031fixturea",
         "--experiments-dir", str(manager.root),
@@ -418,7 +491,9 @@ def test_cli_runs_verify_audit_output_json_keeps_stdout_valid(tmp_path, capsys, 
     captured = capsys.readouterr()
     parsed = json.loads(captured.out)
     assert parsed["quality_audit"]["kind"] == "experiment_audit"
-    assert f"Audit report (markdown) written to: {output}" in captured.err
+    assert f"Audit report ({file_format}) written to: {output}" in captured.err
+    if file_format == "html":
+        _assert_audit_html_agrees(output.read_text(encoding="utf-8"), parsed["quality_audit"])
 
 
 def test_cli_runs_verify_audit_output_without_quality_checks_notes_stderr(tmp_path, capsys, monkeypatch):
