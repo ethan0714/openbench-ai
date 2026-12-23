@@ -7,6 +7,8 @@ Two commands answer the questions that come before and after a comparison:
 
 Neither command calls a model. Both work on stored runs, [repeat groups](glossary.md#repeat-group) or evaluation files.
 
+With `plan --pilot-runs`, the report estimates the cost of running the planned items on both models when both pilots have costs in the same currency. Estimates use pilot token counts and user-supplied prices and may vary between runs; otherwise the report explains why the cost is unknown.
+
 ## `openbench rank`
 
 ```bash

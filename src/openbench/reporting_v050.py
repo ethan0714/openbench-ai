@@ -128,6 +128,16 @@ def render_ranking(payload: dict[str, Any], fmt_name: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _plan_cost_rows(cost: dict[str, Any]) -> list[list[Any]]:
+    if "unknown_reason" in cost:
+        return [["Cost", f"Unknown: {cost['unknown_reason']}."]]
+    currency = cost["currency"]
+    rows = [[f"Cost per item ({run['run_id']})", f"{run['cost_per_item']:.10g} {currency}"] for run in cost["runs"]]
+    rows.append([f"Estimated cost for {cost['planned_items']} items on both models", f"{cost['estimated_total_cost']:.10g} {currency}"])
+    rows.append(["Cost note", cost["note"]])
+    return rows
+
+
 def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
     if fmt_name == "html":
         from openbench.html_report import _page, esc
@@ -145,6 +155,8 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
                      f"{esc(fmt(payload.get('target_power'), 2))} power is "
                      f"<strong>{esc(fmt(payload['minimum_detectable_difference']))}</strong>.</p>")
         body += html_table(["Field", "Value"], rows)
+        if payload.get("cost"):
+            body += "<h2>Estimated cost</h2>" + html_table(["Field", "Value"], _plan_cost_rows(payload["cost"]))
         if payload.get("assumption"):
             body += f"<p>Assumption: {esc(payload['assumption'])}.</p>"
         body += "<p>Plans are approximate: they assume the items you will use behave like the inputs given here.</p>"
@@ -154,6 +166,8 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
         return to_json(payload)
     rows = [[k, fmt(v) if isinstance(v, float) else v] for k, v in payload.items() if not isinstance(v, (dict, list))]
     if fmt_name == "csv":
+        if payload.get("cost"):
+            rows += _plan_cost_rows(payload["cost"])
         return _csv(["Field", "Value"], rows)
     lines = ["# OpenBench AI sample-size plan", ""]
     if payload.get("items_needed") is not None:
@@ -163,6 +177,8 @@ def render_plan(payload: dict[str, Any], fmt_name: str) -> str:
         lines += [f"With **{payload['items']} items**, the smallest difference detectable with "
                   f"{fmt(payload.get('target_power'), 2)} power is **{fmt(payload['minimum_detectable_difference'])}**.", ""]
     lines += _table(["Field", "Value"], rows)
+    if payload.get("cost"):
+        lines += ["", "## Estimated cost", ""] + _table(["Field", "Value"], _plan_cost_rows(payload["cost"]))
     if payload.get("assumption"):
         lines += ["", f"Assumption: {payload['assumption']}."]
     lines += ["", "Plans are approximate: they assume the items you will use behave like the inputs given here.", ""]

@@ -3803,6 +3803,35 @@ def _pilot_inputs(args: argparse.Namespace) -> dict[str, Any]:
     return out
 
 
+def _pilot_plan_cost(args: argparse.Namespace, items: int | None) -> dict[str, Any]:
+    """Estimate the cost of both planned runs from their stored pilot costs."""
+    from openbench.performance import extract_run_latency_and_cost_per_item
+
+    if items is None:
+        return {"unknown_reason": "the planned item count is unavailable"}
+    manager = ExperimentManager(experiments_root=args.experiments_dir)
+    costs = []
+    for run_id in args.pilot_runs:
+        try:
+            completed = manager.load_run_record(run_id).completed_items
+        except (KeyError, OpenBenchError):
+            return {"unknown_reason": f"completed item count unavailable for {run_id}"}
+        stats = extract_run_latency_and_cost_per_item(manager.load_performance(run_id), completed)
+        if stats["cost_per_item"] is None or not stats["currency"]:
+            return {"unknown_reason": f"estimated cost, currency or completed item count unavailable for {run_id}"}
+        costs.append(stats)
+    if costs[0]["currency"] != costs[1]["currency"]:
+        return {"unknown_reason": "pilot runs use different currencies"}
+    per_item = [cost["cost_per_item"] for cost in costs]
+    return {
+        "currency": costs[0]["currency"],
+        "runs": [{"run_id": run_id, "cost_per_item": cost} for run_id, cost in zip(args.pilot_runs, per_item, strict=True)],
+        "planned_items": items,
+        "estimated_total_cost": sum(per_item) * items,
+        "note": "Estimates use pilot token counts and user-supplied prices and may vary between runs.",
+    }
+
+
 def _handle_plan(args: argparse.Namespace) -> int:
     """`openbench plan` (v0.5.0): sample-size and power planning; no provider calls."""
     from openbench.reporting_v050 import render_plan
@@ -3877,6 +3906,7 @@ def _handle_plan(args: argparse.Namespace) -> int:
         return 2
     if pilot:
         payload["pilot"] = pilot
+        payload["cost"] = _pilot_plan_cost(args, payload.get("items_needed", payload.get("items")))
     payload["provider_calls"] = 0
     _write_or_print(render_plan(payload, args.format), args.output, f"Plan ({args.format})")
     return 0

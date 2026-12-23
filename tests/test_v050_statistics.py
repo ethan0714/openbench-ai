@@ -522,6 +522,45 @@ def test_cli_plan_from_pilot_runs(tmp_path, capsys):
     assert out["pilot"]["pilot_items"] == 20 and out["provider_calls"] == 0
 
 
+def test_cli_plan_pilot_costs(tmp_path, capsys):
+    exp = tmp_path / "exp"
+    ds = write_dataset(tmp_path / "ds.jsonl", 20)
+    for model in ("p-a", "p-b"):
+        assert main(["run", "--dataset", str(ds), "--provider", "mock", "--model", model,
+                     "--experiments-dir", str(exp), "--no-cache"]) == 0
+    capsys.readouterr()
+    assert main(["runs", "list", "--experiments-dir", str(exp), "--format", "json"]) == 0
+    ids = [r["run_id"] for r in json.loads(capsys.readouterr().out)]
+    for rid, total in zip(ids, (2.0, 4.0), strict=True):
+        path = exp / rid / "performance.json"
+        perf = json.loads(path.read_text(encoding="utf-8"))
+        perf["estimated_cost"] = {"estimated_total_cost": total, "currency": "USD"}
+        path.write_text(json.dumps(perf), encoding="utf-8")
+    args = ["plan", "--pilot-runs", *ids, "--difference", "0.05", "--experiments-dir", str(exp)]
+    assert main([*args, "--format", "json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert [run["cost_per_item"] for run in result["cost"]["runs"]] == pytest.approx([0.1, 0.2])
+    assert result["cost"]["estimated_total_cost"] == pytest.approx(0.3 * result["items_needed"])
+    for fmt in ("markdown", "csv", "html"):
+        assert main([*args, "--format", fmt]) == 0
+        text = capsys.readouterr().out
+        assert "0.1 USD" in text and "0.2 USD" in text and "user-supplied prices" in text
+
+    path = exp / ids[1] / "performance.json"
+    perf = json.loads(path.read_text(encoding="utf-8"))
+    perf["estimated_cost"]["currency"] = "EUR"
+    path.write_text(json.dumps(perf), encoding="utf-8")
+    assert main([*args, "--format", "json"]) == 0
+    assert "different currencies" in json.loads(capsys.readouterr().out)["cost"]["unknown_reason"]
+    perf["estimated_cost"] = None
+    path.write_text(json.dumps(perf), encoding="utf-8")
+    for fmt in ("markdown", "csv", "html"):
+        assert main([*args, "--format", fmt]) == 0
+        assert "Unknown:" in capsys.readouterr().out
+    assert main(["plan", "--difference", "0.1", "--discordance", "0.2", "--format", "json"]) == 0
+    assert "cost" not in json.loads(capsys.readouterr().out)
+
+
 # ---------------------------------------------------------------------------------------------
 # Variance components (#45)
 # ---------------------------------------------------------------------------------------------
