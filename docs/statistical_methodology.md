@@ -604,9 +604,27 @@ people's result P (averaged over people) on n of them:
   for a difference between two models is a paired one. Intervals aren't adjusted for the number
   of pairs.
 - **Missing results.** Only tasks with a judge result for every model count, so all rates are
-  about the same tasks. A drawn task that people couldn't settle for some model stays in the group
-  of unmarked tasks. Both are counted and give a warning, since tasks that go missing for a reason
-  can shift the result.
+  about the same tasks. A drawn task that nobody got to stays in the group of unmarked tasks. Both are
+  counted and give a warning, since tasks that go missing for a reason can shift the result.
+- **Answers that people left open.** They may be the very answers that one model got wrong, so they aren't
+  left out. Each rate is worked out twice, with all open answers solved and with none. A difference between two
+  models takes the open answers of one as solved and those of the other as not solved, and then the other way round.
+  Every way to settle them lies between these two ends. The interval goes from the lower end's interval to the upper
+  end's. If the ends put different models ahead, no leader is named. `corrected_rate` in the JSON is then the middle
+  of the range. 1,000 invented tests per row: 400 tasks, 100 drawn, models at 80% and 65%, and a judge that passes 30%
+  of the wrong answers and misses 5% of the right ones:
+
+| Left open | Interval of the difference holds the truth, open tasks left out | With both ends | Shows that the first model is ahead, open tasks left out | With both ends |
+| --- | --- | --- | --- | --- |
+| Nothing | 98% | 98% | 84% | 84% |
+| 1% of all, at random | 98% | 99% | 88% | 80% |
+| 5% of all, at random | 97% | 99.9% | 82% | 44% |
+| 30% of the second model's wrong ones | 94% | 98% | 73% | 14% |
+| 60% of the second model's wrong ones | 84% | 98% | 53% | 0.2% |
+
+  With two equal models at 70% and 60% of one model's wrong answers open, leaving them out made that model look ahead,
+  beyond chance, in 16% of the tests. With both ends it is 3%. The price is a wide range, so settling the open answers
+  is worth more than marking new ones.
 - **No clipping.** Rates and interval ends are reported as they come, also below 0 or above 1.
   Clipping would shift the average.
 - **When people and the judge never differ** on the marked tasks, resampling can't show that the
@@ -809,8 +827,8 @@ difference is off by 14 points in the first setting.
 | 100 | 3 (10%, 25%, 10%) | 83% | 0.024 |
 
   **No rule removes a lean in the marking.** With all splits left out, if people miss 20% of one model's right
-  answers and 5% of the other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of the tests, and in
-  14% after a third person who slips in the same way. Counting a split as not solved is much worse, because a
+  answers and 5% of the other's, two equal models (60% solved, 100 tasks, two people) get a wrong "better" in 17% of
+  the tests, and in 14% after a third person who slips in the same way. Counting a split as not solved is much worse, because a
   slip by either person is then enough. So the report counts the split answers of each model. If one model
   has at least 5 and at least twice as many as another, every split answer counts as open, like an answer that people
   left open, and the report says so. This takes back most of the wrong results, not all of them. The report also says
@@ -825,6 +843,22 @@ difference is off by 14 points in the first setting.
 | 60% and 60% | 10% for both models | 3% | 3% |
 | 85% and 60% | 5% for both models | 96%, always the first model | 90% |
 | 85% and 60% | 10% for both models | 90%, always the first model | 88% |
+
+  **11% isn't the ceiling.** It grows with more tasks and the more often people are fooled in the same way: two people who take 1
+  in 2 of the wrong answers for right give 15% with 100 tasks, and with 2 in 3 it is 39%. Two people who are fooled by
+  the same answer don't split, so no rule can see that, and the sentence below stands beside only a third of those 39%.
+
+  Most of the wrong results that are left come from splits just below the limit. So the report says right under the
+  verdict that it rests on leaving out the split tasks, if the winner has at least 5 split answers, at least 1.5
+  times as many as another model, and wouldn't win if all splits went against it. 2,000 invented tests per row:
+
+| Solved | How people slip | Tasks | "Better", as it is | Of these, with that sentence |
+| --- | --- | --- | --- | --- |
+| 60% and 60% | Take 1 in 3 of the second model's wrong answers for right | 100 | 11%, always wrong | 7 of 11 |
+| 60% and 60% | The same | 200 | 14%, always wrong | 12 of 14 |
+| 60% and 60% | Take 1 in 2 of them for right | 100 | 15%, always wrong | 10 of 15 |
+| 85% and 60% | 5% or 10% for both models | 100 | 86% to 90%, right | about 7 of 90 |
+| 80% and 65% | 10% for both models | 200 | 81%, right | 3 of 81 |
 
   **What open answers cost.** 400 invented tests per row, 60 tasks, one person, without slips. "Before" leaves
   open tasks out:
