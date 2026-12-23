@@ -259,6 +259,18 @@ v0.5.0: convert a local benchmark file (QA or multiple choice) into an OpenBench
 | `--id-field` |  | `id` |  | Input field or column with each row's own ID, used after the prefix; rows without one are numbered by position (default: id). |
 | `--overwrite` |  |  |  | Replace the --output file if it already exists. |
 
+## `openbench init`
+
+v0.6.0: Write a small test that runs right away: three example tasks and a file that compares two models.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `--dir` |  | `.` |  | v0.6.0: Folder to write into (default: the current folder). |
+| `--provider` |  |  |  | v0.6.0: Provider of the models that name none (default: mock, which stands in for a real model). |
+| `--model, --models` |  |  |  | v0.6.0: The two or more models to compare. A NAME alone uses --provider. |
+| `--endpoint` |  |  |  | v0.6.0: Address of the models, if they all use one provider. |
+| `--api-key-env` |  |  |  | v0.6.0: Name of the environment variable with the models' API key, if they all use one provider. Never the key itself. |
+
 ## `openbench inspect-dataset`
 
 Inspect metadata, schema breakdown, and sample records of a dataset.
