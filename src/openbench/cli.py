@@ -3795,6 +3795,8 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         payload["arm"] = arm.summary()
         payload["provider_calls"] = 0
     else:
+        from openbench.cost_difference import EXPLORATORY, GROUPED, cost_differences
+
         policy = ComparisonPolicy(
             missing_policy=args.missing_policy,
             correction=args.correction,
@@ -3821,6 +3823,12 @@ def _handle_analyze(args: argparse.Namespace) -> int:
             for summary in payload["arms"]:
                 records = (manager.load_performance(run_id) for run_id in summary["run_ids"])
                 summary.update(summarize_arm_performance(records))
+            payload["cost_differences"] = cost_differences(
+                arms, manager, [(pair["baseline"], pair["challenger"]) for pair in payload["pairs"]],
+                selected=selected, confidence_level=args.confidence_level, resamples=args.resamples,
+                analysis_seed=args.seed,
+                no_range_because=EXPLORATORY if args.exploratory else GROUPED if args.cluster_by else None,
+            )
         payload["variability"] = {
             arm.arm_id: decompose_variability(
                 arm.evaluations,

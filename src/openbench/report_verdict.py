@@ -23,6 +23,13 @@ from itertools import combinations, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from openbench.cost_difference import (
+    cost_block,
+    cost_differences,
+    missing_answers,
+    missing_sentence,
+    money,
+)
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
 from openbench.jsonread import read_json
@@ -43,7 +50,6 @@ from openbench.people_verdict import (
     unfinished_sentence,
     why_missing,
 )
-from openbench.performance import format_cost_amount
 from openbench.provenance import arm_inputs, provenance_block
 from openbench.reuse import AnswerDays, answer_days
 from openbench.spend import NOT_MEASURED, arm_spend, stored_rates
@@ -60,6 +66,7 @@ from openbench.verdict import (
     missing_results_help,
     outcomes_from_arms,
     result_holds,
+    use_costs,
 )
 
 if TYPE_CHECKING:
@@ -70,6 +77,8 @@ if TYPE_CHECKING:
 FORMATS = ("markdown", "json", "html")
 #: How many tasks "Where the models differed" shows.
 SHOWN_TASKS = 10
+#: With more models than this, the many pairs of costs stand in the details.
+_COSTS_ON_PAGE = 3
 JUDGE_NOT_CHECKED = "This judge hasn't been checked against people."
 
 #: A longer question is shown by its start and its end, where the actual question often is.
@@ -183,11 +192,17 @@ def verdict_report(
             by_hand, tied=payload["outcome"] == "tied"
         )
     payload["warnings"] += _spend_warnings(payload, spend) + _mismatch(checked, payload)
-    payload["sentences"] = describe(payload)  # a warning can say why no cost decides a tie
+    # Also writes the sentences: a warning can say why no cost decides a tie.
+    use_costs(payload, cost_differences(
+        # People's marks can be for some of the tasks only. The costs are known for all of them.
+        runs if by_hand else arms, manager, combinations([a.arm_id for a in arms], 2), prices=prices,
+        resamples=resamples, analysis_seed=analysis_seed,
+    ))
     notes = _user_notes(arms)
     commands = _commands_for_gaps(payload, arms, manager) if manager is not None else []
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
+    differences_in_cost = payload.pop("cost_differences")  # stands below, with the costs
     added: dict[str, Any] = {}
     # Answers that someone pasted in or imported have no price and no day.
     asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
@@ -213,6 +228,7 @@ def verdict_report(
             for a in order
         ],
         "spend": [spend[a] for a in order],
+        "cost_differences": differences_in_cost,
         "differences": _differences([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None),
         "task_by_task": (
             _task_by_task([by_id[a] for a in order], outcomes, tasks, metric, by_hand is not None)
@@ -643,13 +659,8 @@ def _signed_points(value: float) -> str:
 
 
 def _money(amount: float | None, currency: str | None, missing: str | None = None) -> str:
-    """An amount with three significant digits, or two decimals from 1 upwards."""
-    if amount is None:
-        return _NO_COST.get(missing or "", "not known")
-    text = f"{amount:.2f}" if amount >= 1 or amount == 0 else format_cost_amount(float(f"{amount:.3g}"))
-    if amount and float(text) == 0:
-        text = f"{amount:.12f}".rstrip("0")
-    return f"{text} {currency}".strip() if currency else text
+    """An amount, or why there is none."""
+    return _NO_COST.get(missing or "", "not known") if amount is None else money(amount, currency)
 
 
 def _seconds(value: float | None) -> str:
@@ -716,7 +727,8 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if warnings:
         out += [("heading", "Warnings"), ("list", warnings)]
     out.append(("details", "Details for checking", [
-        *_test_blocks(p, names), *_judge_details(p, names), *_provenance_blocks(p),
+        *_test_blocks(p, names), *(_cost_blocks(p, names) if len(p["models"]) > _COSTS_ON_PAGE else []),
+        *_judge_details(p, names), *_provenance_blocks(p),
     ]))
     return out
 
@@ -780,7 +792,8 @@ def _model_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]
     headers = ["Model", "Solved", *(["Marks"] if marks else []), "Cost per task",
                *([] if one_task else ["Cost per solved task"]), "Typical time"]
     out.append(("table", headers, rows, set(range(1, len(headers)))))
-    return out + _left_out_blocks(p, names) + _spend_notes(p, names)
+    out += _left_out_blocks(p, names) + _spend_notes(p, names)
+    return out + (_cost_blocks(p, names) if len(p["models"]) <= _COSTS_ON_PAGE else [])
 
 
 def _left_out_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
@@ -798,6 +811,7 @@ def _left_out_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Blo
 def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
     """What someone would get wrong when reading the cost and time columns alone."""
     notes = []
+    missing = {row["arm_id"]: row for row in missing_answers(p.get("cost_differences", []))}
     if any(r["repetitions"] > 1 for r in p["runs"]):
         notes.append("Tasks were run more than once. Cost and time count every repetition as one answer.")
     for s in p["spend"]:
@@ -809,6 +823,8 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
             notes.append(f"Cost of {name}: {_NO_COST.get(s['cost_note'], s['cost_note'])}.")
         elif "estimated" in s["token_source"]:
             notes.append(f"Cost of {name}: rough, because its token counts were estimated, not reported.")
+        if s["cost_per_task"] is not None and s["arm_id"] in missing:
+            notes.append(missing_sentence([missing[s["arm_id"]]], names))
         if s["cached_answers"] and not s["timed_answers"]:
             notes.append(f"Time of {name}: not known, because every answer came from the cache.")
         if s["arm_id"] in p.get("user_notes", {}):
@@ -834,6 +850,21 @@ def _spend_notes(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
         )
     notes.append("Costs come from the prices you gave, not from an invoice. Typical time is the median per answer.")
     return [("list", notes)]
+
+
+def _cost_blocks(p: Mapping[str, Any], names: Mapping[str, str]) -> list[Block]:
+    """The difference in cost per task. One task has none: its costs already stand side by side."""
+    if p["tasks_compared"] < 2:
+        return []
+    rows = p.get("cost_differences", [])
+    lines, table = cost_block(rows, names)
+    if not lines:
+        return []
+    if any(row["tasks"] != p["tasks_compared"] for row in rows if row["difference"] is not None):
+        lines.append("This counts every task with a known cost for both models. The table of the models counts the "
+                     f"{p['tasks_compared']:,} compared tasks only.")
+    out: list[Block] = [("subheading", "Difference in cost per task")]
+    return [*out, *([("table", *table, {2, 3, 4})] if table else []), ("list", lines)]
 
 
 def _more_blocks(p: Mapping[str, Any]) -> list[Block]:
