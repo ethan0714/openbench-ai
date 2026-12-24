@@ -50,6 +50,8 @@ from pathlib import Path
 from typing import Any
 
 from openbench.exceptions import ConfigurationError
+from openbench.filewrite import write_text
+from openbench.jsonread import MAX_IMPORT_BYTES, read_json
 from openbench.stats.bootstrap import bootstrap_mean_ci
 
 SCHEMA_VERSION = "0.4.0"
@@ -60,7 +62,6 @@ ANNOTATION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_RATIONALE_CHARS = 5_000
 KEY_FILE = "tasks.key.json"
-MAX_IMPORT_BYTES = 50 * 1024 * 1024
 MAX_METADATA_KEYS = 32
 MAX_METADATA_VALUE_CHARS = 1_000
 REQUIRED_FIELDS = ("annotation_id", "task_id", "annotator_id", "outcome")
@@ -169,7 +170,7 @@ def load_rubric(path: str | Path) -> tuple[list[RubricCriterion], str | None]:
     if target.stat().st_size > 1_000_000:
         raise ConfigurationError("Rubric file is too large (limit 1 MB)")
     try:
-        data = json.loads(target.read_text(encoding="utf-8"))
+        data = read_json(target.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ConfigurationError(f"Rubric file {target} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("criteria"), list) or not data["criteria"]:
@@ -415,12 +416,12 @@ def write_task_set(
             f"{', '.join(chosen)} has choices for the tasks that are in {out_dir} now, and they don't fit other "
             "tasks. Use another folder for the new tasks."
         )
-    tasks_path.write_text(task_set.tasks_jsonl(), encoding="utf-8")
+    write_text(tasks_path, task_set.tasks_jsonl())
     key_file.parent.mkdir(parents=True, exist_ok=True)
-    key_file.write_text(json.dumps(task_set.key, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text(key_file, json.dumps(task_set.key, indent=2, ensure_ascii=False) + "\n")
     written = {"tasks": str(tasks_path), "key": str(key_file)}
     if write_csv:
-        (out_dir / "tasks.csv").write_text(task_set.tasks_csv(), encoding="utf-8")
+        write_text(out_dir / "tasks.csv", task_set.tasks_csv())
         written["tasks_csv"] = str(out_dir / "tasks.csv")
     return written
 
@@ -430,7 +431,7 @@ def load_key(path: str | Path) -> dict[str, Any]:
     if target.stat().st_size > MAX_IMPORT_BYTES:
         raise ConfigurationError("Key file is too large")
     try:
-        key = json.loads(target.read_text(encoding="utf-8"))
+        key = read_json(target.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ConfigurationError(f"Key file {target} is not valid JSON: {exc}") from exc
     if not isinstance(key, dict) or key.get("kind") != "preference_task_key" or not isinstance(key.get("tasks"), list):
@@ -543,7 +544,7 @@ class AnnotationImporter:
             if not line.strip():
                 continue
             try:
-                rows.append((line_no, json.loads(line)))
+                rows.append((line_no, read_json(line)))
             except json.JSONDecodeError as exc:
                 rows.append((line_no, {"__error__": f"invalid JSON: {exc.msg}"}))
         return rows
@@ -572,7 +573,7 @@ class AnnotationImporter:
                     record[col] = value
             elif col == "metadata":
                 try:
-                    record[col] = json.loads(value)
+                    record[col] = read_json(value)
                 except json.JSONDecodeError:
                     record[col] = value
             else:

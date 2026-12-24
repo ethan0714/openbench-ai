@@ -15,7 +15,6 @@ was checked, warnings and provenance. :func:`render_verdict` writes the result.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from collections import Counter
@@ -26,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from openbench.exceptions import ConfigurationError
 from openbench.itemscores import INVALID, METRIC_UNAVAILABLE, MISSING, collect_item_scores
+from openbench.jsonread import read_json
 from openbench.judge_check import FEW_TASKS
 from openbench.missing_marks import what_to_fill_in
 from openbench.people_verdict import METRIC as PEOPLE
@@ -195,7 +195,7 @@ def verdict_report(
         **added,
         "runs": [
             {
-                **by_id[a].summary(), "source_paths": _without_folders(by_id[a]),
+                **by_id[a].summary(),
                 "tasks_with_result": sum(v is not None for v in outcomes[a].values()),
             }
             for a in order
@@ -234,19 +234,10 @@ def _splits_lean_to(
     return None
 
 
-def _without_folders(arm: ComparisonArm) -> list[str]:
-    """Which files the numbers came from, by run ID and file name only."""
-    runs = {str(record.get("run_id")) for record in arm.run_records}
-    paths = map(Path, arm.source_paths)
-    return [f"{path.parent.name}/{path.name}" if path.parent.name in runs else path.name for path in paths]
-
-
 def _inputs(arms: Sequence[ComparisonArm]) -> list[dict[str, Any]]:
     """:func:`arm_inputs` without folders. A dataset can be named after the folder that it is in."""
     out = arm_inputs(list(arms))
-    for arm, row in zip(arms, out, strict=True):
-        for file, name in zip(row["files"], _without_folders(arm), strict=True):
-            file["path"] = name
+    for row in out:
         row["datasets"] = [(name.rsplit("/", 1)[-1], *rest) for name, *rest in row["datasets"]]
     return out
 
@@ -517,7 +508,7 @@ def _load_review(
     target = Path(path)
     raw = target.read_bytes()
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = read_json(raw.decode("utf-8"))
     except ValueError as exc:
         raise ConfigurationError(f"{target} isn't a JSON file: {exc}") from exc
     # The two results may stand alone, or side by side in one report.

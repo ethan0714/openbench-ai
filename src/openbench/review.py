@@ -41,6 +41,8 @@ from openbench.checklist import (
     score_checklist,
 )
 from openbench.exceptions import ConfigurationError, DatasetValidationError
+from openbench.filewrite import is_link, write_bytes
+from openbench.jsonread import MAX_IMPORT_BYTES, read_json
 from openbench.judge_check import (
     SIMPLE_RANDOM_TASKS,
     PointMark,
@@ -51,7 +53,6 @@ from openbench.judge_check import (
 from openbench.paired import ComparisonArm
 from openbench.preferences import (
     ANNOTATOR_ID_RE,
-    MAX_IMPORT_BYTES,
     PreferenceSource,
     PreferenceTaskBuilder,
     _seed_int,
@@ -98,7 +99,16 @@ def _json_line(payload: Mapping[str, Any]) -> str:
 
 def _write(path: Path, text: str) -> None:
     # Bytes, so that Windows keeps "\n" and the stored SHA-256 matches everywhere.
-    path.write_bytes(text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"))
+
+
+def _refuse_links(paths: Iterable[Path]) -> None:
+    """People send each other review folders, and a link in one can lead anywhere."""
+    for path in paths:
+        if is_link(path):
+            raise ConfigurationError(
+                f"{path} is a link to another place, so nothing is written there. Remove the link, or choose another folder."
+            )
 
 
 def _read(path: Path) -> str:
@@ -688,7 +698,7 @@ def _has_marks(path: Path) -> bool:
     try:
         for line in _read(path).split("\n"):
             if line.strip():
-                row = json.loads(line)
+                row = read_json(line)
                 if any(row["points"].values()) or row.get("note"):
                     return True
     except (ConfigurationError, ValueError, KeyError, TypeError, AttributeError):
@@ -716,6 +726,7 @@ def write_review(
     key_file = validate_safe_output_path(key_path) if key_path else folder / KEY_FILE
     sheets = {folder / _marks_name(name): review.sheet(name, (marks or {}).get(name)) for name in names}
     files = {folder / TASKS_FILE: review.tasks_jsonl(), folder / READING_FILE: review.reading_text(), **sheets}
+    _refuse_links((folder, *files, key_file))
     if key_file.resolve() in {path.resolve() for path in files}:
         raise ConfigurationError(f"The key needs a file of its own, not {key_file}")
 
@@ -767,7 +778,7 @@ def load_tasks(path: str | Path) -> list[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = read_json(line)
             if row["kind"] != TASK_KIND or row["schema_version"] != SCHEMA_VERSION:
                 raise ValueError("not a checklist review task")
             tid, ids = row["task_id"], [point["id"] for point in row["points"]]
@@ -797,7 +808,7 @@ def load_key(path: str | Path) -> dict[str, Any]:
     """Read ``tasks.key.json`` and check the parts that a report relies on."""
     target = Path(path)
     try:
-        key = json.loads(_read(target))
+        key = read_json(_read(target))
     except json.JSONDecodeError as exc:
         raise ConfigurationError(f"{target}, line {exc.lineno}: not valid JSON ({exc.msg})") from exc
     if not isinstance(key, dict) or key.get("kind") != KEY_KIND:
@@ -1576,7 +1587,7 @@ def _is_own_report(path: Path) -> bool:
         text = _read(path)
         if path.suffix == ".md":
             return text.startswith(tuple(f"{title}\n" for title in _TITLES))
-        return json.loads(text)["analysis"] == "checklist_review"
+        return read_json(text)["analysis"] == "checklist_review"
     except (ConfigurationError, OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -1588,6 +1599,7 @@ def write_report(report: Mapping[str, Any], output_dir: str | Path, *, overwrite
     """
     folder = validate_safe_output_path(output_dir)
     markdown, data = (folder / name for name in REPORT_FILES)
+    _refuse_links((folder, markdown, data))
     foreign = [str(path) for path in (markdown, data) if path.exists() and not _is_own_report(path)]
     if foreign and not overwrite:
         raise ConfigurationError(

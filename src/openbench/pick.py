@@ -40,6 +40,7 @@ from openbench.judging import (
 )
 from openbench.lineage import validate_variant, variant_label
 from openbench.performance import PricingConfig, format_cost_amount
+from openbench.places import file_name
 from openbench.reuse import AnswerDays, StartedRun, StoredAnswers, StoredRuns, days_of
 from openbench.security import sanitize_error_message
 from openbench.spend_guard import SpendGuard
@@ -250,7 +251,7 @@ class PickPlan:
         return {
             "schema_version": "0.6.0",
             "kind": "pick_plan",
-            "tasks_from": self.dataset.source_path,
+            "tasks_from": file_name(self.dataset.source_path),
             "tasks": self.tasks,
             "repetitions": self.repetitions,
             "metric": self.metric,
@@ -634,9 +635,15 @@ def place_of(provider: str, endpoint: str | None) -> str:
     return f"{endpoint} (this computer)" if local else str(endpoint)
 
 
-def tasks_as_shown(source: str) -> str:
-    """Where the tasks are, written the way this computer writes paths. A plugin's name stays as it is."""
-    return source if source.startswith("plugin:") else str(Path(source))
+def tasks_as_shown(source: str | Path | None) -> str:
+    """Where the tasks are, written the way this computer writes paths. A plugin's name stays as it is.
+
+    A dataset made in Python can have a ``Path`` there, or nothing.
+    """
+    text = str(source or "")
+    if not text:
+        return "the dataset"
+    return text if text.startswith("plugin:") else str(Path(text))
 
 
 def destination(who: str, provider: BaseModelAdapter, gets: str) -> Destination:

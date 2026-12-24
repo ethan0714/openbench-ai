@@ -12,6 +12,8 @@ from typing import Any
 
 from openbench.comparison import ComparisonResult
 from openbench.evaluator import EvaluationResult
+from openbench.filewrite import write_text
+from openbench.places import file_name, map_settings
 from openbench.points import (
     MISSED_POINTS_SHOWN,
     NOT_MARKED,
@@ -49,6 +51,15 @@ class _SafeCsvWriter:
         return self._writer.writerow([csv_safe(cell) for cell in row])
 
 
+def _without_full_paths(payload: dict[str, Any]) -> dict[str, Any]:
+    """An evaluation as it is saved: files by name only, since a full path can hold a person's name."""
+    out = {**payload, **{part: map_settings(payload[part], file_name) for part in ("configuration", "metrics_used")}}
+    for part in ("dataset", "id_filter"):
+        if isinstance(out.get(part), dict) and "source_path" in out[part]:
+            out[part] = {**out[part], "source_path": file_name(out[part]["source_path"])}
+    return out
+
+
 class ReportGenerator:
     """Generates machine-readable JSON, CSV, and human-readable Markdown evaluation reports."""
 
@@ -57,6 +68,7 @@ class ReportGenerator:
         """Serialize an EvaluationResult or ComparisonResult to a formatted JSON string."""
         payload = redact_sensitive_data(result.to_dict())
         if isinstance(result, EvaluationResult):
+            payload = _without_full_paths(payload)
             payload["reproducibility_card"] = ReportGenerator.build_reproducibility_card(result)
         return json.dumps(payload, indent=indent, sort_keys=False) + "\n"
 
@@ -65,7 +77,7 @@ class ReportGenerator:
         """Write JSON report to disk and return the resolved path."""
         target = Path(output_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(ReportGenerator.to_json(result), encoding="utf-8")
+        write_text(target, ReportGenerator.to_json(result))
         return target
 
     @staticmethod
@@ -187,7 +199,7 @@ class ReportGenerator:
         """Write CSV report to disk and return the resolved path."""
         target = Path(output_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(ReportGenerator.to_csv(result, mode=mode), encoding="utf-8", newline="")
+        write_text(target, ReportGenerator.to_csv(result, mode=mode), newline="")
         return target
 
     @staticmethod
@@ -195,7 +207,7 @@ class ReportGenerator:
         """Construct the structured Benchmark Reproducibility Card data dictionary."""
         ds = result.dataset_summary
         safe_inference_cfg = redact_sensitive_data(result.inference_config)
-        safe_eval_cfg = redact_sensitive_data(result.config)
+        safe_eval_cfg = map_settings(redact_sensitive_data(result.config), file_name)
 
         card: dict[str, Any] = {
             "evaluation_id": result.evaluation_id,
@@ -205,13 +217,13 @@ class ReportGenerator:
             "dataset_name": ds.get("name", "unknown"),
             "dataset_identifier": ds.get("name", "unknown"),
             "dataset_version": ds.get("version", "0.1.0"),
-            "dataset_source": ds.get("source_path", "unknown"),
+            "dataset_source": file_name(ds.get("source_path", "unknown")),
             "dataset_checksum": ds.get("checksum", "unknown"),
             "metrics": [
                 {"name": m.get("name"), "version": m.get("version", "0.1.0")}
                 for m in result.metrics_used
             ],
-            "metric_configurations": redact_sensitive_data(list(result.metrics_used)),
+            "metric_configurations": map_settings(redact_sensitive_data(list(result.metrics_used)), file_name),
             "evaluation_timestamp": result.evaluation_timestamp,
             "python_version": platform.python_version(),
             "openbench_version": result.project_version,
@@ -325,7 +337,7 @@ class ReportGenerator:
                 "",
                 "## Dataset Details",
                 "",
-                f"- **Source Path**: `{ds.get('source_path', 'unknown')}`",
+                f"- **Source Path**: `{file_name(ds.get('source_path', 'unknown'))}`",
                 f"- **SHA-256 Checksum**: `{ds.get('checksum', 'unknown')}`",
                 f"- **Total Records**: {ds.get('total_records', 0)}",
                 f"- **Categories**: {', '.join(f'`{k}` ({v})' for k, v in ds.get('categories', {}).items()) or 'N/A'}",
@@ -655,5 +667,5 @@ class ReportGenerator:
             content = ReportGenerator.comparison_to_markdown(result)
         else:
             content = ReportGenerator.to_markdown(result)
-        target.write_text(content, encoding="utf-8")
+        write_text(target, content)
         return target

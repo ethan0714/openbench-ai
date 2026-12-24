@@ -64,8 +64,10 @@ from openbench.experiments import (
     JudgeNotLimitedError,
     ResumeSettingsError,
 )
+from openbench.filewrite import write_text
 from openbench.history import ResultHistoryStore
 from openbench.interrupt import EXIT_CODE, end_program, finish_on_ctrl_c
+from openbench.jsonread import read_json
 from openbench.judge import CRITERIA_PRESETS
 from openbench.judging import (
     CHECKLIST_METRICS,
@@ -95,6 +97,7 @@ from openbench.performance import (
     load_pricing_file,
     summarize_arm_performance,
 )
+from openbench.places import file_name
 from openbench.reporting import ReportGenerator, escape_markdown_cell
 from openbench.run_notice import RunNotice, judges_of, notice_of
 from openbench.security import sanitize_error_message
@@ -1830,7 +1833,7 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         )
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, output_format), encoding="utf-8")
+        write_text(out, render_audit(payload, output_format))
         print(f"Audit report ({output_format}) written to: {out}")
     return report.exit_code
 
@@ -2007,7 +2010,7 @@ def _handle_compare(results_args: list[list[str]], output_arg: str) -> int:
             raise FileNotFoundError(f"Evaluation result file does not exist: {target}")
         raw_text = target.read_text(encoding="utf-8")
         try:
-            payload = json.loads(raw_text)
+            payload = read_json(raw_text)
         except json.JSONDecodeError as exc:
             raise OpenBenchError(
                 f"Malformed JSON in result file {target}: {exc.msg}"
@@ -2314,7 +2317,7 @@ def _handle_export(args: argparse.Namespace) -> int:
 
     raw_text = in_path.read_text(encoding="utf-8")
     try:
-        payload = json.loads(raw_text)
+        payload = read_json(raw_text)
     except json.JSONDecodeError as exc:
         raise OpenBenchError(f"Malformed JSON in {in_path}: {exc.msg}") from exc
 
@@ -2922,7 +2925,7 @@ def _handle_run(args: argparse.Namespace) -> int:
     if len(eval_results) > 1:  # a cost limit can stop the run after the first repetition
         variance_summary = BenchmarkAnalytics.analyze_repeated_runs(eval_results)
         var_file = Path(run_records[-1].run_dir) / "repeated_runs_analysis.json"
-        var_file.write_text(json.dumps(variance_summary, indent=2) + "\n", encoding="utf-8")
+        write_text(var_file, json.dumps(variance_summary, indent=2) + "\n")
         print(f"Repeated-run variance analysis (n={len(eval_results)}) saved to: {var_file}")
 
     if args.output:
@@ -3352,7 +3355,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             if args.output:
                 out_p = Path(args.output)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
-                out_p.write_text(json_report, encoding="utf-8")
+                write_text(out_p, json_report)
                 print(f"Saved run comparison report to: {out_p}")
             else:
                 print(json_report, end="")
@@ -3393,7 +3396,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
             if args.output:
                 out_p = Path(args.output)
                 out_p.parent.mkdir(parents=True, exist_ok=True)
-                out_p.write_text(csv_report, encoding="utf-8", newline="")
+                write_text(out_p, csv_report, newline="")
                 print(f"Saved run comparison report to: {out_p}")
             else:
                 sys.stdout.write(csv_report.replace("\r\n", "\n"))
@@ -3412,7 +3415,7 @@ def _handle_runs(args: argparse.Namespace) -> int:
         if args.output:
             out_p = Path(args.output)
             out_p.parent.mkdir(parents=True, exist_ok=True)
-            out_p.write_text(md_report, encoding="utf-8")
+            write_text(out_p, md_report)
             print(f"Saved run comparison report to: {out_p}")
         else:
             print(md_report, end="")
@@ -3622,7 +3625,7 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         )
         out = validate_safe_output_path(args.audit_output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, audit_format), encoding="utf-8")
+        write_text(out, render_audit(payload, audit_format))
         stream = sys.stderr if args.format == "json" else sys.stdout
         print(f"Audit report ({audit_format}) written to: {out}", file=stream)
     return 0 if valid and report.exit_code == 0 else 1
@@ -3748,7 +3751,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 print("Error: analyses are never written into run directories; choose another --output.", file=sys.stderr)
                 return 2
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"Analysis ({payload.get('analysis')}, {output_format}) written to: {out}")
         if payload.get("analysis_mode") == "exploratory":
             print(f"Warning: {payload.get('banner')}", file=sys.stderr)
@@ -3889,8 +3892,8 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     from openbench.integrity import compute_file_sha256
 
     analysis["provenance"]["inputs"] += [
-        {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
-    ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
+        {"annotation_file": file_name(str(a)), "sha256": compute_file_sha256(a)} for a in args.annotations
+    ] + [{"key_file": file_name(str(k)), "sha256": compute_file_sha256(k)} for k in args.key]
     output_format = args.format or _format_from_output_extension(
         args.output, ("json", "markdown", "csv", "html"), default="json",
     )
@@ -3898,7 +3901,7 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     if args.output:
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"Preference analysis ({output_format}) written to: {out}")
     else:
         print(text)
@@ -4223,7 +4226,7 @@ def _write_or_print(text: str, output: str | None, label: str) -> None:
     if output:
         out = validate_safe_output_path(output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        write_text(out, text)
         print(f"{label} written to: {out}")
     else:
         print(text, end="" if text.endswith("\n") else "\n")
@@ -4552,7 +4555,7 @@ def _handle_import_dataset(args: argparse.Namespace) -> int:
             print(f"  {unit} {s['line']}: {s['reason']}", file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(result.to_jsonl(), encoding="utf-8")
+    write_text(out, result.to_jsonl())
     dataset = DatasetLoader.load(out)  # validate with the normal loader
     print(f"Imported {len(dataset)} record(s) into {out} (checksum {dataset.checksum[:12]}).")
     if result.skipped:
@@ -4893,6 +4896,9 @@ def _main(argv: Sequence[str] | None) -> int:
         return 1
     except OpenBenchError as exc:
         print(f"Validation/Evaluation Error: {sanitize_error_message(str(exc))}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("Validation/Evaluation Error: something in the input is nested too deeply to work with", file=sys.stderr)
         return 1
     except Exception as exc:  # pragma: no cover
         if isinstance(exc, OSError) and _is_closed_pipe_error(exc):
