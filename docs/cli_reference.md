@@ -164,6 +164,7 @@ Evaluate one or more pre-generated model response files against a dataset or YAM
 | `--judge-endpoint` |  |  |  | v0.6.0: endpoint of the judge model (default: the provider's own; for openai=NAME, OpenAI itself). |
 | `--judge-api-key-env` |  |  |  | v0.6.0: environment variable holding the judge's API key (default: the provider's own variable, at the provider's own address or on this computer). The key itself is never stored. |
 | `--pass-mark` |  |  |  | v0.6.0: share of a checklist's marks, from 0 to 1, that an answer needs to be solved (default: 0.7). |
+| `--yes` |  |  |  | v0.6.0: don't ask "Go on?" when the profile sends a key to an address that isn't the provider's own. Only a person at a terminal is asked. |
 | `--pricing-file` |  |  |  | v0.6.0: read the judge model's token prices from a JSON file keyed by model name, for the estimate printed before the judge is called. |
 | `--category` |  |  |  | Optional category filter(s) to apply to the dataset. |
 | `--difficulty` |  |  |  | Optional difficulty filter(s) (easy, medium, hard). |
@@ -656,7 +657,8 @@ Execute a model provider against a dataset, evaluate metrics, and create a verif
 | `--output` |  |  |  | Optional output directory to also write top-level .json/.md/.csv reports. |
 | `--repetitions` |  |  |  | *(v0.4.0)* number of independent repetitions (>= 2 creates a repeat group; overrides options.repeat_count). |
 | `--limit` |  |  |  | v0.6.0: run only the first N items (>= 1), in dataset order, after the profile's filters; all of them if fewer than N are left. |
-| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned requests, judge calls and cost ceiling without calling a model or writing files. |
+| `--dry-run` |  |  |  | v0.6.0: load the dataset and print the planned requests, judge calls, cost ceiling, and who gets the tasks and which key, without calling a model or writing files. |
+| `--yes` |  |  |  | v0.6.0: don't ask "Go on?" when the profile sends a key to an address that isn't the provider's own. Only a person at a terminal is asked. |
 | `--seed` |  |  |  | *(v0.4.0)* generation base seed (repetition i uses seed + i); overrides generation.seed. |
 | `--variant` |  |  |  | v0.6.0: short name for this run's settings, for example terse-prompt or temp-0.7 (1 to 40 letters, digits, '.', '_' or '-'); comparisons show the run as MODEL [NAME]. It changes no request. |
 | `--experiment-id` |  |  |  | *(v0.4.0)* optional experiment ID recorded in run lineage. |
@@ -767,7 +769,8 @@ v0.6.0: Ask every model of the test all of its tasks, and say which did better.
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file (JSON, or YAML with the config extra). |
 | `--dry-run` |  |  |  | v0.6.0: Show the requests, the judge calls, the highest cost and who gets the tasks, then stop. Nothing is sent. |
-| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. |
+| `--yes` |  |  |  | v0.6.0: Don't ask "Go on?" when the cost isn't known. Also says that a key may go where the test file sends it. A script needs it for that when the address isn't the provider's own. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--go-on` |  |  |  | v0.6.0: Finish a run that didn't say how it ended, for example because the computer went off. Make sure that it isn't still running in another window: both would then be paid for. |
 | `--restart` |  |  |  | v0.6.0: Ask every model everything again, also if the last run was stopped. Without it, a stopped run is finished, and its answers aren't asked for again. |
 | `--concurrency` |  | `1` |  | v0.6.0: Requests at the same time (default: 1). |
@@ -784,6 +787,7 @@ v0.6.0: Compare the models of the test's last run. Calls no model.
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--output` |  |  |  | v0.6.0: Write the report to this file instead of stdout. |
 | `--overwrite` |  |  |  | v0.6.0: Replace the --output file even if this command didn't make it. Files that the command reads are never replaced. |
@@ -797,6 +801,7 @@ v0.6.0: Fail if a model of the last run is worse than the baseline. Calls no mod
 | :--- | :---: | :--- | :--- | :--- |
 | `suite_file` | yes |  |  | v0.6.0: The test file. It has to name a baseline. |
 | `--not-settled` |  |  | `ok`, `fail` | v0.6.0: What to do when the tasks don't settle it: 'ok' exits with 0, 'fail' with 1. Default: exit code 3. Missing answers, or marks that matter, never count as ok. |
+| `--allow-outside` |  |  |  | v0.6.0: Take paths in the test file that lead out of its folder. Without it, the command stops and names the path. Look at the file first if someone else made it. |
 | `--experiments-dir` |  |  |  | v0.6.0: Directory of the stored runs (default: experiments). |
 | `--format` |  | `text` | `text`, `json` | v0.6.0: Output format. |
 
