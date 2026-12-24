@@ -25,7 +25,7 @@ from openbench.report_verdict import (
 )
 from openbench.shell import command_line
 from openbench.spend import arm_spend
-from openbench.verdict import describe
+from openbench.verdict import describe, use_costs
 
 STORED = Path(__file__).parent / "data" / "verdict"
 SUFFIX = {"markdown": "md", "json": "json", "html": "html"}
@@ -506,18 +506,117 @@ def test_marks_that_put_the_result_in_doubt_are_said_at_the_top(sixty, tmp_path,
     path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))
     payload = report(*sixty[:2], review=path)
     assert payload["review"]["in_doubt"] is True
+    assert (payload["outcome"], payload["recommended"], payload["recommended_because"]) == ("better", None, None)
     page = render_verdict(payload, "markdown")
+    assert "run the models once more" not in page  # the judge would make the same mistake again
     assert page.index(IN_DOUBT) < page.index("solved more of these tasks")
     # The reason stands where the notice points to, not only in the details.
     assert "After the correction, model-b is 19.0" in judge_section(page)
 
 
-@pytest.mark.parametrize(("interval", "doubt"), [([0.01, 0.2], True), ([-0.1, 0.2], False), (None, False)])
-def test_a_lead_that_only_people_see_is_doubt_too(interval, doubt):
-    row = {"a": "run_a1", "b": "run_b1", "order_changed": False, "interval": interval}
-    verdict = {"pairs": [{"a": "run_a1", "b": "run_b1", "result": "tied"}]}
+@pytest.fixture(scope="module")
+def level(tmp_path_factory):
+    """Two tied models, model-a costs less, and the review report that people's marks on them gave."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+        patch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+        folder = tmp_path_factory.mktemp("level")
+        manager, runs = ex.tied(folder)
+        return manager, runs, ex.reviewed(manager, runs, folder / "review")
+
+
+def test_a_tie_in_doubt_names_no_cheaper_model_on_the_page_in_the_json_and_in_the_terminal(level, tmp_path, capsys):
+    manager, runs, review = level
+    sure = report(manager, runs, review=review)
+    assert (sure["outcome"], sure["recommended"], sure["notices"]) == ("tied", "run_a1", [])
+    weak = {"corrected_difference": 0.2, "interval": [0.12, 0.28], "order_changed": False}
+    path = _changed(review, tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(weak))
+    assert run_cli(manager, runs, "--gap", "0.1", "--review", str(path), "--output", str(tmp_path / "v.json")) == 0
+    payload = json.loads((tmp_path / "v.json").read_text(encoding="utf-8"))
+    assert (payload["outcome"], payload["recommended"], payload["recommended_because"]) == ("tied", None, None)
+    assert payload["sentences"][1] == "People's marks put this in doubt, so cost doesn't decide it."
+    [notice] = payload["notices"]
+    page, printed = render_verdict(payload, "markdown"), capsys.readouterr().out
+    for text in (page, printed):
+        assert text.index(notice) < text.index("are tied on these tasks") and "sensible choice" not in text
+    assert printed.splitlines()[-2:] == [notice, " ".join(payload["sentences"])]
+
+
+def test_an_open_result_in_doubt_says_what_helps_and_asks_for_no_more_tasks(few, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+    manager, runs = few
+    review = ex.reviewed(manager, runs, tmp_path / "review")
+    helps = "What helps is people marking more answers, or another judge."
+
+    def told(**change):
+        path = _changed(review, tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(change))
+        assert run_cli(manager, runs, "--gap", "0.1", "--review", str(path), "--output", str(tmp_path / "v.json")) == 0
+        payload = json.loads((tmp_path / "v.json").read_text(encoding="utf-8"))
+        assert payload["outcome"] == "not_settled" and payload["sentences"] == describe(payload)
+        return payload, render_verdict(payload, "markdown"), capsys.readouterr().out
+
+    # The judge's own difference is inside the range, so people's marks don't speak against it.
+    payload, page, printed = told(interval=[-0.9, 0.9])
+    assert payload["review"]["in_doubt"] is False and payload["more_tasks"]["about"] > 1
+    assert "more tasks would be needed" in page and "more tasks would be needed" in printed
+    assert "What more tasks would settle" in page and helps not in page + printed
+
+    payload, page, printed = told(corrected_difference=-0.5, interval=[-0.8, -0.3])
+    assert payload["review"]["in_doubt"] is True and payload["more_tasks"] is None
+    for text in (page, printed):
+        assert text.index(IN_DOUBT) < text.index("Not settled yet") < text.index(helps)
+        assert "would be needed" not in text and "What more tasks would settle" not in text
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param({"more_tasks": {"about": 1, "for": "tie", "assumes_disagreement": 0.2}}, id="a-close-one"),
+    pytest.param({"tasks_compared": 600, "more_tasks": {"about": 90, "for": "difference", "assumes_disagreement": 0.2}},
+                 id="too-many-tasks-for-a-tie"),
+])
+def test_every_wording_of_more_tasks_goes_while_a_result_is_in_doubt(change):
+    stored = {**json.loads((STORED / "not_settled.json").read_text(encoding="utf-8")), **change}
+    assert "ore tasks" in " ".join(describe(stored)) or "90 more" in " ".join(describe(stored))
+    doubted = {**stored, "review": {"in_doubt": True}}
+    use_costs(doubted, [])
+    text = " ".join(doubted["sentences"])
+    assert doubted["more_tasks"] is None and "another judge" in text
+    assert "More tasks may still settle it" not in text and "would take roughly" not in text
+    assert ("A tie can't be confirmed" in text) is (doubted["tasks_compared"] > 500)
+
+
+def test_the_terminal_says_that_a_winner_is_in_doubt_first(sixty, tmp_path, capsys):
+    path = _changed(sixty[2], tmp_path, lambda d: d["corrected_rates"]["pairs"][0].update(interval=[-0.02, 0.3]))
+    assert run_cli(*sixty[:2], "--gap", "0.1", "--review", str(path), "--output", str(tmp_path / "v.md")) == 0
+    printed = capsys.readouterr().out
+    assert printed.index(IN_DOUBT) < printed.index("model-b solved more of these tasks")
+
+
+@pytest.mark.parametrize(("result", "judge", "corrected", "interval", "doubt"), [
+    # Nearly level: any correction swaps them, and a small lead can leave out zero
+    pytest.param("tied", 0.01, -0.03, [-0.08, 0.02], False, id="another-model-by-a-little"),
+    pytest.param("tied", 0.05, 0.06, [0.01, 0.11], False, id="the-lead-that-the-judge-saw-too"),
+    pytest.param("not_settled", 0.09, 0.12, [0.02, 0.22], False, id="open-and-the-same-lead"),
+    pytest.param("not_settled", 0.01, 0.3, [-0.02, 0.62], False, id="open-and-vague"),
+    pytest.param("tied", 0.01, 0.08, [0.03, 0.13], True, id="a-lead-that-the-judge-hides"),
+    pytest.param("tied", 0.01, -0.08, [-0.13, -0.03], True, id="the-same-for-the-other-model"),
+    pytest.param("not_settled", 0.02, -0.2, [-0.3, -0.1], True, id="open-and-a-lead-that-the-judge-hides"),
+    pytest.param("tied", 0.01, 0.1, [-0.02, 0.22], True, id="as-far-apart-as-the-gap"),
+    pytest.param("tied", 0.01, -0.1, [-0.22, 0.02], True, id="as-far-apart-the-other-way"),
+    pytest.param("not_settled", 0.01, 0.1, [-0.02, 0.22], False, id="open-and-as-far-apart-as-the-gap"),
+    pytest.param("tied", None, None, None, False, id="no-correction"),
+])
+def test_when_people_doubt_a_result_that_names_no_winner(result, judge, corrected, interval, doubt):
+    row = {
+        "a": "run_a1", "b": "run_b1", "order_changed": corrected is not None and corrected * judge < 0,
+        "judge_difference": judge, "corrected_difference": corrected, "corrected_range": None, "interval": interval,
+    }
+    verdict = {"gap": 0.1, "pairs": [{"a": "run_a1", "b": "run_b1", "result": result}]}
     assert _doubt({"tasks_marked": 50, "pairs": [row]}, verdict)["in_doubt"] is doubt
     assert _doubt({"tasks_marked": 19, "pairs": [row]}, verdict)["in_doubt"] is False
+    if doubt and interval[0] < 0 < interval[1]:  # open answers have to leave it so at both ends
+        row["corrected_range"] = [corrected - 0.03, corrected + 0.03]
+        assert _doubt({"tasks_marked": 50, "pairs": [row]}, verdict)["in_doubt"] is False
 
 
 SURE, OTHER, OPEN = [0.02, 0.3], [-0.3, -0.02], [-0.1, 0.4]
@@ -535,11 +634,89 @@ SURE, OTHER, OPEN = [0.02, 0.3], [-0.3, -0.02], [-0.1, 0.4]
 ])
 def test_open_answers_are_no_doubt_about_the_verdict(result, both_ends, settled, expected):
     def row(changed, interval):
-        return {"order_changed": changed, "interval": interval}
+        return {"order_changed": changed, "interval": interval, "judge_difference": 0.01, "corrected_difference": 0.05}
 
     pair = {"a": "run_a1", "b": "run_b1", **row(*both_ends), "without_open_tasks": row(*settled)}
-    found = _doubt({"tasks_marked": 50, "pairs": [pair]}, {"pairs": [{"a": "run_a1", "b": "run_b1", "result": result}]})
+    verdict = {"gap": 0.1, "pairs": [{"a": "run_a1", "b": "run_b1", "result": result, "only_a": 2, "only_b": 9}]}
+    found = _doubt({"tasks_marked": 50, "pairs": [pair]}, verdict)
     assert found == {name: name == expected for name in ("in_doubt", "not_confirmed_yet")}
+
+
+# Each pair in order: "a>b" is better, "a=b" tied and "a?b" open. Then what people's marks say about it.
+@pytest.mark.parametrize(("pairs", "expected"), [
+    pytest.param({"c>a": "holds", "c>b": "holds", "a>b": "chance"}, None, id="the-two-behind-the-winner"),
+    pytest.param({"c>a": "holds", "c>b": "holds", "a>b": "turned"}, None, id="the-two-behind-it-change-places"),
+    pytest.param({"c>a": "holds", "c>b": "holds", "a=b": "a ahead"}, None, id="a-tie-behind-the-winner"),
+    pytest.param({"c>a": "holds", "c>b": "holds", "a?b": "b ahead"}, None, id="an-open-pair-behind-the-winner"),
+    pytest.param({"c>a": "chance", "c>b": "holds", "a>b": "holds"}, "in_doubt", id="the-winner-and-the-second"),
+    pytest.param({"c>a": "holds", "c>b": "turned", "a>b": "holds"}, "in_doubt", id="the-winner-and-the-last"),
+    pytest.param({"c>a": "open", "c>b": "holds", "a>b": "chance"}, "not_confirmed_yet", id="the-winner-and-open-answers"),
+    pytest.param({"c>a": "holds", "a>b": "chance", "b?c": "none"}, "in_doubt", id="only-the-second-beats-the-last"),
+    pytest.param({"c>a": "holds", "a>b": "holds", "b?c": "c ahead"}, None, id="the-winner-further-ahead"),
+    pytest.param({"c>a": "holds", "a>b": "holds", "b?c": "b ahead"}, "in_doubt", id="the-last-ahead-of-the-winner"),
+    pytest.param({"a=b": "none", "a>c": "holds", "b>c": "chance"}, None, id="out-because-of-one-of-the-tied"),
+    pytest.param({"a=b": "none", "a>c": "chance", "b>c": "turned"}, "in_doubt", id="nothing-keeps-it-out"),
+    pytest.param({"a=b": "a ahead", "a>c": "holds", "b>c": "holds"}, "in_doubt", id="the-tie-itself"),
+    pytest.param({"a?b": "b ahead", "a>c": "holds", "b>c": "holds"}, "in_doubt", id="the-open-pair-itself"),
+    pytest.param({"d>a": "holds", "d>b": "holds", "d>c": "holds", "a>b": "chance", "a>c": "turned", "b=c": "c ahead"},
+                 None, id="four-and-only-those-behind"),
+    pytest.param({"d>a": "holds", "d>b": "chance", "d>c": "holds", "a>b": "holds", "a>c": "holds", "b>c": "holds"},
+                 "in_doubt", id="four-and-the-winner"),
+    pytest.param({"a=b": "none", "a>c": "holds", "b>c": "holds", "a>d": "turned", "b>d": "chance", "c>d": "holds"},
+                 None, id="four-and-another-one-keeps-it-out"),
+    pytest.param({"a=b": "none", "a>c": "holds", "b>c": "holds", "a>d": "turned", "b>d": "chance", "c?d": "none"},
+                 "in_doubt", id="four-and-nothing-keeps-it-out"),
+])
+def test_only_a_pair_that_the_result_rests_on_puts_it_in_doubt(pairs, expected):
+    def turn(interval):
+        return [-interval[1], -interval[0]]
+
+    verdict, rows = [], []
+    for words, says in pairs.items():
+        first, sign, second = words
+        a, b = sorted((first, second))
+        # Everything is b minus a, so a lead of the first model by name is below zero.
+        leads, other = (SURE, OTHER) if first == b else (OTHER, SURE)
+        far = {"a": [-0.5, -0.3], "b": [0.3, 0.5]}["b" if says[0] == b else "a"]
+        interval = {"holds": leads, "chance": OPEN, "open": OPEN, "turned": other, "none": OPEN}.get(says, far)
+        settled = {"interval": leads if says == "open" else OPEN, "order_changed": False}
+        verdict.append({"a": a, "b": b, "result": {">": "better", "=": "tied", "?": "not_settled"}[sign],
+                        "only_a": 9 if first == a else 2, "only_b": 9 if first == b else 2})
+        rows.append({"a": a, "b": b, "order_changed": says == "turned", "interval": interval, "without_open_tasks": settled,
+                     "judge_difference": 0.02, "corrected_difference": sum(interval) / 2 if says.endswith("ahead") else 0.02})
+    for order in (1, -1):  # whatever pair comes first
+        found = _doubt({"tasks_marked": 50, "pairs": rows}, {"gap": 0.1, "pairs": verdict[::order]})
+        assert found == {name: name == expected for name in ("in_doubt", "not_confirmed_yet")}
+
+
+@pytest.mark.parametrize(("doubted", "recommended"), [
+    pytest.param(("run_a1", "run_b1"), "run_c1", id="the-two-behind"),
+    pytest.param(("run_a1", "run_c1"), None, id="the-winner-and-another"),
+])
+def test_the_winner_of_three_models_stays_recommended_if_only_the_others_are_in_doubt(
+    doubted, recommended, tmp_path, monkeypatch
+):
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist_solved", ex.SolvedStandIn)
+    monkeypatch.setitem(METRIC_REGISTRY, "checklist", ex.MarksStandIn)
+    manager = ExperimentManager(tmp_path / "exp")
+    tasks = ex.write_tasks(tmp_path / "tasks.jsonl", 60)
+    failed = {"run_a1": set(range(20)), "run_b1": set(range(40)), "run_c1": {59}}
+    runs = [
+        ex.store_run(manager, tasks, run, ex.Invented(f"model-{run[4]}", ex.replies(60, fails)))
+        for run, fails in failed.items()
+    ]
+
+    def doubt(data):
+        for row in data["corrected_rates"]["pairs"]:
+            leads = [0.1, 0.4] if row["judge_difference"] > 0 else [-0.4, -0.1]
+            row.update(order_changed=False, interval=[-0.2, 0.2] if (row["a"], row["b"]) == doubted else leads)
+
+    review = _changed(ex.reviewed(manager, runs, tmp_path / "review"), tmp_path, doubt)
+    payload = report(manager, runs, review=review)
+    assert [p["result"] for p in payload["pairs"]] == ["better"] * 3
+    assert payload["review"]["in_doubt"] is (recommended is None)
+    assert payload["recommended"] == recommended and payload["sentences"][0].startswith("model-c solved more")
+    assert (IN_DOUBT in render_verdict(payload, "markdown")) is (recommended is None)
 
 
 def test_below_20_marked_tasks_nothing_is_said_about_how_sure_it_is(sixty, tmp_path):
@@ -609,6 +786,10 @@ def test_a_review_with_the_judge_check_alone(sixty, tmp_path):
         (lambda d: d["corrected_rates"].update(sentences=None), "damaged review report"),
         (lambda d: d["corrected_rates"]["models"][0].update(interval="x"), "damaged review report"),
         (lambda d: d["corrected_rates"].update(pairs=[]), "damaged review report"),
+        (lambda d: d["corrected_rates"]["pairs"][0].pop("order_changed") and None, "damaged review report"),
+        (lambda d: d["corrected_rates"]["pairs"][0].update(interval=[-0.1, 0.3], without_open_tasks={}),
+         "damaged review report"),
+        (lambda d: d["corrected_rates"].pop("unavailable_reason"), "damaged review report"),
         (lambda d: d.update(warnings=[1]), "damaged review report"),
     ],
 )

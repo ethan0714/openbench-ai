@@ -1822,7 +1822,7 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         except Exception as exc:  # missing optional dependency or model
             print(
                 f"Error: semantic near-duplicate detection needs the 'semantic' extra "
-                f"(pip install 'openbench-ai[semantic]') and a local model: {sanitize_error_message(str(exc))}",
+                f'(pip install "openbench-ai[semantic]") and a local model: {sanitize_error_message(str(exc))}',
                 file=sys.stderr,
             )
             return 2
@@ -3857,6 +3857,13 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         text = render_html(payload)
     else:
         text = render_analysis(payload, output_format)
+    _print_gap_warnings(
+        [
+            {**w, "message": f"{c['metric']['name']}, {c['baseline_label']} and {c['challenger_label']}: {w['message']}"}
+            for c in payload.get("comparisons", []) for w in c["warnings"]
+        ],
+        on_screen=args.output is None and output_format == "markdown",
+    )
     if args.output:
         out = validate_safe_output_path(args.output)
         for parent in out.resolve().parents:
@@ -4389,6 +4396,14 @@ def _load_arms(args: argparse.Namespace) -> list[Any]:
     return arms
 
 
+def _print_gap_warnings(warnings: list[dict[str, Any]], *, on_screen: bool) -> None:
+    """Say in the terminal too that missing results could change a result, unless the page is printed there."""
+    from openbench.reporting_v040 import split_warnings
+
+    for note in split_warnings(warnings)[0] if not on_screen else []:
+        print(f"Warning: {note}", file=sys.stderr)
+
+
 def _handle_rank(args: argparse.Namespace) -> int:
     """`openbench rank` (v0.5.0): rank stored arms with uncertainty; no provider calls."""
     from openbench.dataset import load_ids_file
@@ -4419,6 +4434,7 @@ def _handle_rank(args: argparse.Namespace) -> int:
         text = render_html(redact_sensitive_data(payload))
     else:
         text = render_ranking(redact_sensitive_data(payload), rank_format)
+    _print_gap_warnings(redact_sensitive_data(payload["warnings"]), on_screen=args.output is None and rank_format == "markdown")
     _write_or_print(text, args.output, f"Ranking ({rank_format})")
     if payload.get("banner"):
         print(f"Warning: {payload['banner']}", file=sys.stderr)
@@ -4617,6 +4633,7 @@ def _handle_judge(args: argparse.Namespace) -> int:
         endpoint=args.judge_endpoint, gen_cfg=GenerationConfig(temperature=0.0, max_tokens=8),
         timeout_seconds=args.timeout, extra_prov_cfg=extra,
     )
+    judge_adapter.endpoint_option = "--judge-endpoint"
     criteria = Path(args.criteria).read_text(encoding="utf-8") if args.criteria else DEFAULT_CRITERIA
     if args.criteria_preset:
         criteria = CRITERIA_PRESETS[args.criteria_preset]

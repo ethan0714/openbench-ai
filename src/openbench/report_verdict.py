@@ -19,7 +19,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
-from itertools import combinations, zip_longest
+from itertools import combinations, product, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -58,11 +58,13 @@ from openbench.verdict import (
     BETTER,
     TIED,
     CostView,
+    _loser,
     _names,
     _points,
     decide,
     describe,
     fewest_tasks,
+    in_doubt,
     missing_results_help,
     outcomes_from_arms,
     result_holds,
@@ -176,6 +178,7 @@ def verdict_report(
     )
     if checked:
         checked.update(_doubt(checked["corrected_rates"], payload))
+        payload["review"] = checked  # a result that is in doubt recommends no model
     order = [m["arm_id"] for m in payload["models"]]
     by_id = {a.arm_id: a for a in arms}
     parameters = {
@@ -203,6 +206,7 @@ def verdict_report(
     if by_hand:
         by_hand["path"] = Path(by_hand["path"]).name
     differences_in_cost = payload.pop("cost_differences")  # stands below, with the costs
+    payload.pop("review", None)  # the same
     added: dict[str, Any] = {}
     # Answers that someone pasted in or imported have no price and no day.
     asked = [a for a in order if manager is not None and requested_by_openbench(by_id[a])]
@@ -214,7 +218,7 @@ def verdict_report(
     if any(d.undated for d in days.values()) or len({day for d in days.values() for day in d.days}) > 1:
         added["answered_on"] = [{"arm_id": a, "days": list(d.days), "undated": d.undated} for a, d in days.items()]
         payload["warnings"].append(_days_warning(days, _names(payload)))
-    return {
+    report = {
         **payload,
         **({"user_notes": notes} if notes else {}),
         **({"commands_for_gaps": commands} if commands else {}),
@@ -238,6 +242,7 @@ def verdict_report(
         "review": checked,
         "provenance": provenance_block(parameters=parameters, inputs=_inputs(arms), analysis_seed=analysis_seed),
     }
+    return {**report, "notices": [text for _, text in _notices(report)]}
 
 
 def _splits_lean_to(
@@ -567,13 +572,16 @@ def _load_review(
             "judge_check": check, "corrected_rates": corrected, "warnings": warnings,
         }
         # Everything the report prints is read once here, so that a damaged file fails now.
-        trial = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": True, "not_confirmed_yet": False}}
         names = {arm_id: arm_id for arm_id in arm_ids}
-        _judge_blocks(trial, names)
-        _judge_details(trial, names)
+        for doubt in (True, False):
+            shown = {"judges": judges, "metric": metric, "review": {**review, "in_doubt": doubt}}
+            _judge_blocks(shown, names)
+            _judge_details(shown, names)
         if corrected is not None:
-            for a, b in combinations(sorted(here), 2):
-                _doubt(corrected, {"pairs": [{"a": a, "b": b, "result": ""}]})
+            for (a, b), result in product(combinations(sorted(here), 2), (TIED, BETTER)):
+                trial = {"gap": 0.1, "pairs": [{"a": a, "b": b, "result": result, "only_a": 1, "only_b": 0}]}
+                if _doubt(corrected, trial)["not_confirmed_yet"]:
+                    _not_confirmed_sentence(corrected)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ConfigurationError(f"{target} is a damaged review report ({type(exc).__name__}: {exc}).") from exc
     return review
@@ -582,9 +590,13 @@ def _load_review(
 def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> dict[str, bool]:
     """Whether people's marks speak against what the verdict says about some pair, or only can't confirm it.
 
-    They speak against it when they put another model ahead, when a "better" could be chance after the
-    correction, or when a pair that isn't "better" shows a lead that chance doesn't explain. With
-    very few marked tasks nobody can say, and the judge section warns about that instead.
+    They speak against a "better" when they put another model ahead, or when the lead could be chance
+    after the correction. Two models that aren't told apart are nearly level, so that any correction can
+    swap them. There, people's marks speak against the result only if the corrected range leaves out both
+    zero and the judge's own difference, or if a tied pair is as far apart as the gap after the correction.
+    With very few marked tasks nobody can say, and the judge section warns about that instead.
+
+    With three models or more, only the pairs that the result rests on count (:func:`_rests_on`).
 
     Answers that people left open make the correction vague. If a "better" could be chance only for that
     reason, and not on the tasks that people settled, it is ``not_confirmed_yet`` and not ``in_doubt``.
@@ -593,26 +605,62 @@ def _doubt(corrected: Mapping[str, Any] | None, payload: Mapping[str, Any]) -> d
     if not corrected or corrected["tasks_marked"] < FEW_TASKS:
         return found
     after = {(q["a"], q["b"]): q for q in corrected["pairs"]}
+    against = {  # what speaks against each pair, taken alone
+        (p["a"], p["b"]): _against(after[p["a"], p["b"]], p["result"], payload["gap"])
+        for p in payload["pairs"] if not p.get("gaps_decide")  # held back for marks that the correction lacks too
+    }
     for pair in payload["pairs"]:
-        if pair.get("gaps_decide"):
-            continue  # held back for missing marks, which the correction doesn't have either
-        row = after[pair["a"], pair["b"]]
-        better = pair["result"] == "better"
-        if not _contradicts(row, better):
-            continue
-        settled = row.get("without_open_tasks")
-        vague = settled is not None and better and not row["order_changed"] and not _contradicts(settled, better)
-        found["not_confirmed_yet" if vague else "in_doubt"] = True
+        what = against.get((pair["a"], pair["b"]))
+        if what and _rests_on(pair, payload["pairs"], against, after[pair["a"], pair["b"]]):
+            found[what] = True
     return {**found, "not_confirmed_yet": found["not_confirmed_yet"] and not found["in_doubt"]}
 
 
-def _contradicts(row: Mapping[str, Any], better: bool) -> bool:
+def _against(row: Mapping[str, Any], result: str, gap: float) -> str | None:
+    if result != BETTER:
+        return "in_doubt" if _tells_apart(row, gap if result == TIED else None) else None
+    if not _takes_lead_away(row):
+        return None
+    settled = row.get("without_open_tasks")
+    vague = settled is not None and not row["order_changed"] and not _takes_lead_away(settled)
+    return "not_confirmed_yet" if vague else "in_doubt"
+
+
+def _rests_on(
+    pair: Mapping[str, Any], pairs: Sequence[Mapping[str, Any]],
+    against: Mapping[tuple[str, str], str | None], row: Mapping[str, Any],
+) -> bool:
+    """Whether the result would be another one without what the verdict says about this pair."""
+    beaten = [p for p in pairs if p["result"] == BETTER]
+    out = {_loser(p) for p in beaten}
+    leading = {a for p in pairs for a in (p["a"], p["b"])} - out
+    inside = leading & {pair["a"], pair["b"]}
+    if pair["result"] == BETTER:
+        # A winner has to be better than each of the others. Else one better model is enough to be out.
+        return leading == inside or not any(
+            _loser(p) == _loser(pair) and not against[p["a"], p["b"]] for p in beaten
+        )
+    if len(inside) == 1:  # it would matter only if the model that is out were ahead
+        return (sum(row["interval"]) > 0) == (pair["b"] in out)
+    return bool(inside)
+
+
+def _takes_lead_away(row: Mapping[str, Any]) -> bool:
     if row["order_changed"]:
         return True
+    return row["interval"] is not None and row["interval"][0] <= 0 <= row["interval"][1]
+
+
+def _tells_apart(row: Mapping[str, Any], gap: float | None) -> bool:
+    """Whether the correction shows a difference that the judge's marks hide. ``gap`` is for a tied pair."""
     if row["interval"] is None:
         return False
     low, high = row["interval"]
-    return bool((low > 0 or high < 0) != better)
+    if (low > 0 or high < 0) and not low <= row["judge_difference"] <= high:
+        return True
+    # With open answers, at both ends of what they allow.
+    least, most = row.get("corrected_range") or [row["corrected_difference"]] * 2
+    return gap is not None and max(least, -most) >= gap - 1e-9
 
 
 def _not_confirmed_sentence(corrected: Mapping[str, Any]) -> str:
@@ -698,16 +746,10 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
     if mock:
         out.append(("banner", f"Test data: {', '.join(names[a] for a in mock)} used the mock provider, which "
                               "is not a real model. This result says nothing about real models."))
-    if p["review"] and p["review"]["in_doubt"]:
-        out.append(("banner", "People checked the judge, and their marks put this result in doubt. Read "
-                              "\"How the judge was checked\" before you rely on it."))
-    elif p["review"] and p["review"].get("not_confirmed_yet"):
-        out.append(("banner", _not_confirmed_sentence(p["review"]["corrected_rates"])))
-    if p.get("people") and (unfinished := unfinished_sentence(p["people"])):
-        out.append(("banner", unfinished))
+    notices = _notices(p)
+    out += [("banner", text) for place, text in notices if place == "above"]
     out.append(("verdict", *describe(p)))
-    if p.get("people") and p["people"]["rests_on_splits"]:
-        out.append(("banner", lean_sentence(p["people"], names, tied=p["outcome"] == TIED)))
+    out += [("banner", text) for place, text in notices if place == "below"]
     scored = "marked by people with the checklist" if p.get("people") else f"scored by {p['metric']}"
     out.append(("text", f"{_count(p['tasks_compared'], 'task')} compared, {scored}."
                         + (f" The gap that matters was set to {_points(p['gap'])}." if p["pairs"] else "")))
@@ -715,7 +757,7 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         when = p["suite"]["started_at"][:16].replace("T", " ")
         out.append(("text", f"Test: {p['suite']['name']}, last run on {when} UTC."))
     out += _gap_blocks(p)
-    if p["outcome"] == BETTER:
+    if p["outcome"] == BETTER and not in_doubt(p):  # a judge that is kind to one model is so the next time too
         out.append(("text", "To be surer, run the models once more on new tasks and see whether the lead holds."))
     if p["task_by_task"]:
         # With so few tasks, what happened on each of them says more than any count.
@@ -731,6 +773,27 @@ def _blocks(p: Mapping[str, Any]) -> list[Block]:
         *_judge_details(p, names), *_provenance_blocks(p),
     ]))
     return out
+
+
+def _notices(p: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What people's marks say about how far to trust the result, and whether the page has it above or below the result."""
+    names, review, people = _shown_names(p), p["review"], p.get("people")
+    out = []
+    if in_doubt(p):
+        out.append(("above", "People checked the judge, and their marks put this result in doubt. Read "
+                             "\"How the judge was checked\" before you rely on it."))
+    elif review and review.get("not_confirmed_yet"):
+        out.append(("above", _not_confirmed_sentence(review["corrected_rates"])))
+    if people and (unfinished := unfinished_sentence(people)):
+        out.append(("above", unfinished))
+    if people and people["rests_on_splits"]:
+        out.append(("below", lean_sentence(people, names, tied=p["outcome"] == TIED)))
+    return out
+
+
+def result_in_short(p: Mapping[str, Any]) -> str:
+    """The result for a terminal: first every notice on a line of its own, and then the sentences."""
+    return "\n".join([*p["notices"], " ".join(p["sentences"])])
 
 
 def _gap_blocks(p: Mapping[str, Any]) -> list[Block]:

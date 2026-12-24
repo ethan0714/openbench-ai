@@ -481,7 +481,13 @@ The same interpretation and small-sample caveats as section 3 apply.
   familywise error rate, all intervals hold together with probability of about `1 - alpha`.
   Holm with directional conclusions is not formally guaranteed to control directional errors
   in every dependence structure, so the calibration study below checks it.
-- **Tied with top.** Not significantly different from the best observed model after Holm.
+- **Not told apart from the top** (`tied_with_top` in the JSON). Not significantly different from the
+  best observed model after Holm. It isn't a tie: a tie has to be shown, as in section 8.
+- **Missing results (v0.6.0).** A significant pair is tested again with every missing score at the end of its
+  range (0 or 1) that is worst for the model ahead, an empty reply as 0, and all pairs adjusted that way together.
+  If it isn't significant any more, a warning names the pair. The p-value only grows when the model ahead scores
+  lower or the other one higher, so this one case stands for every way to fill the gaps. `analyze` does the same,
+  for equivalence too, with both ends. The reported numbers stay those of the complete cases.
 - **`p_best_bootstrap`.** The share of item resamples (up to 2,000) in which the model has the
   highest mean. It describes how stable the top spot is; it is not the probability that the
   model is truly best.
@@ -705,6 +711,38 @@ they include cases that fall short:
 
 In every row the average corrected difference is within 0.2 percentage points of the true one. The judge's own
 difference is off by 14 percentage points in the first setting.
+
+**When people's marks put a verdict in doubt (v0.6.0).** The report of `openbench verdict --review` says so at the top.
+For a "better", that is when the corrected 95% range holds zero, or the correction puts another model ahead. Two models
+that aren't told apart are nearly level, and there almost any correction puts another one ahead. So for them it takes a
+corrected range that leaves out both zero and the judge's own difference, or, for a tie, a corrected difference as large
+as the gap. 250 to 1,450 invented tests per row, 5% of the judge's marks wrong for both models unless said:
+
+| Test | Judge | Of the ties, in doubt | Of the open results, in doubt |
+| --- | --- | --- | --- |
+| Both solve 80%, 200 tasks, 50 marked, gap 10 points | Treats both alike | 2% | 0% |
+| The same | The same, but 10% wrong | 10% | 1% |
+| Both solve 80%, 100 tasks, 50 marked, gap 20 points | Treats both alike | 0% | |
+| 80% and 60%, 200 tasks, 50 marked, gap 10 points | Takes half of the second model's wrong answers for right | 95% | 83% |
+| 80% and 65%, 200 tasks, 100 marked, gap 10 points | Takes 6 in 10 of them for right | 95% | 92% |
+| 85% and 55%, 100 tasks, 50 marked, gap 20 points | Takes 6 in 10 of them for right | 99% | |
+
+In the last three rows, the judge's other marks are wrong in 3% of cases.
+
+With three models or more, a pair counts only if the result rests on it. Every pair of the winner does. A "better"
+between two other models, or against a model that is out of a tie, counts only if no other "better" that people's marks
+leave alone keeps the same model out. A pair that isn't "better" counts if both models are still in, or if the
+correction puts a model that is out ahead of one that is in. 220 invented tests per row, 200 tasks, 50 marked, gap 10 points:
+
+| Solved | Judge | Result | In doubt if every pair counts | In doubt |
+| --- | --- | --- | --- | --- |
+| 95%, 70%, 55% | Treats all alike, 5% wrong | Right winner | 11% | 0% |
+| 90%, 70%, 70%, 50% | The same | Right winner | 10% | 3% |
+| 85%, 85%, 70% | The same | Right tie | 26% | 12% |
+| 85%, 85%, 70%, 55% | The same | Right tie (75 tests) | 33% | 9% |
+| 80%, 65%, 55% | Takes 6 in 10 wrong answers of the second model for right | Wrong winner or tie | 98% | 98% |
+| 80%, 65%, 60%, 50% | Takes 7 in 10 of them for right | Wrong winner or tie | 100% | 100% |
+| 80%, 65%, 60%, 50% | The same | Open, with a wrong model in or out | 95% | 79% |
 
 ## 22. Bounded equivalence test for continuous metrics (v0.5.0, opt-in)
 
@@ -993,11 +1031,18 @@ have to be planned from the start: a test that was already looked at can't be tu
   repetitions, a task has no result when a missing mark could change its majority.
 - **Agreement with the verdict.** For two models, a tie or a win in section 23 also passes here, and
   a win of the baseline there is "worse" here. The one-sided questions settle more often, so a
-  result that is open there can be settled here.
+  result that is open there can be settled here. The check compares `k` pairs, one for each candidate, and
+  the verdict `k (k + 1) / 2`, which adds to it.
+- **What the text says then.** The check runs the verdict on the same results. It says "more than luck would
+  explain" without a condition only if the verdict finds the same: the pair is "better" there, or tied with
+  a two-sided p-value (Holm, worst case of the missing results) at or below `alpha`. Otherwise it says "On
+  this one question". `holds_both_ways` and `verdict_result` in the JSON hold this. They change no result
+  and no exit code.
 - **More tasks.** *Approximate:* `(z_{1-alpha/k} + z_{0.8})^2 * psi / gap^2` tasks for `k` candidates,
   with `psi` as in section 23, for 80% power when the candidate does equally well.
 - **Error rates, one candidate.** Computed by adding up the probability of every outcome, with nominal
-  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves.
+  `alpha` 0.05. "Disagree" is the share of tasks that exactly one model solves. In these tests an equal
+  candidate is called better just as often as worse, so the first column of rates holds for both.
 
 | Tasks | Gap | Disagree | Equal, called worse | Worse by the gap, passes | Equal, passes | Worse by the gap, called worse |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -43,7 +43,7 @@ formats hold the same content, from top to bottom:
    Costs and times cover the compared tasks only, so every model is priced for the same work.
    Below it stands the [difference in cost per task](performance_monitoring.md#7-the-difference-in-cost-between-two-models),
    from 80 tasks up with a 95% range if no answer is missing. It never decides the result.
-3. **What more tasks would settle**, if the result is open.
+3. **What more tasks would settle**, if the result is open and people's marks don't put it in doubt.
 4. **Where the models differed:** up to 10 tasks, with the checklist points that were missed. If one
    point is behind most of the tasks that a model didn't solve, it is named above the table.
 5. **How the judge was checked**, or "This judge hasn't been checked against people", with the
@@ -88,11 +88,26 @@ openbench verdict --runs run_a1 run_b1 --gap 0.1 --review review/report.json --o
 ```
 
 The report then shows the solved rates that people's marks correct beside the judge's own rates. The
-verdict itself still uses the judge's marks. If people's marks no longer support it, for example
-because the lead could be chance after the correction, a notice at the top says so
-(`review.in_doubt` in the JSON). If the lead is only vague because people left answers open, and the tasks that they
-settled support the verdict, the notice says that instead: "People left 8 answers open, so their marks can't confirm
-this result yet. Mark those answers first." (`review.not_confirmed_yet`). The review report must be about the same runs.
+verdict itself still uses the judge's marks. If people's marks speak against it, a notice at the top says that they put
+the result in doubt (`review.in_doubt` in the JSON). That is so if
+
+- a winner's lead could be chance after the correction, or another model is ahead then,
+- the correction shows a clear difference between two models that aren't told apart, and one that the judge's marks
+  don't show, or
+- two tied models are as far apart as the gap after the correction.
+
+With three models or more, only the pairs that the result rests on count. If one model is clearly ahead of two others,
+it doesn't matter which of those two is better. And a model stays out as long as one better model is left.
+
+Two tied models are nearly level, so a small correction can swap them. That alone is no reason for doubt. While a result
+is in doubt, no model is recommended and no cheaper one is called the sensible choice. A second run or more tasks
+wouldn't help either, because the judge would make the same mistakes again. What helps is people marking more answers, or
+[another judge](checking_the_judge.md#what-to-do-when-the-judge-is-off). For an open result, the verdict says so in place
+of a number of tasks.
+
+If a lead is only vague because people left answers open, and the tasks that they settled support the verdict, the notice
+says that instead: "People left 8 answers open, so their marks can't confirm this result yet. Mark those answers first."
+(`review.not_confirmed_yet`). The terminal shows these notices too, before the result. The review report must be about the same runs.
 
 ### Let people's marks decide, without a judge
 
@@ -123,7 +138,8 @@ The tests and the wording are the same as for any other verdict. What is differe
   without them, the verdict counts these tasks as open and says "model-b has no answer to 5 of 60 tasks". What helps
   is `openbench runs resume RUN` and then a new review, with `--marks-from` to keep the marks you have. If you drew a part of the tasks, the same share of these
   tasks counts, rounded up.
-- **While marking isn't finished**, the report says so at the top, with the number of answers that are marked.
+- **While marking isn't finished**, the report says so at the top, with the number of answers that are marked. Finish
+  before you decide. If you look again and again and stop as soon as a result shows, luck names a better model too often.
 - **Several people:** a task counts when most of them agree on every model's answer. Tasks on which they are split
   evenly are left out and counted, unless most of the splits are about one model (see below). Calling them not
   solved would count against a model whose answers are harder to mark. The review report shows the average over
@@ -135,10 +151,10 @@ The tests and the wording are the same as for any other verdict. What is differe
   answers, and at least twice as many as for another model), one of the people may take its wrong answers for right.
   Then every split answer is treated like one that was left open: "better" and "tied" are only said if they hold
   whichever way it is settled. The page names the model and the answers for one more person.
-- **Below that limit, the splits can still have picked the winner.** Then the page says right under the verdict: "This
-  rests on leaving out 20 tasks on which people were split, and more of those splits are about model-b, which is ahead,
-  than about model-a." Let a third person settle them before you rely on the result. No rule can see it when two people are
-  fooled by the same answers.
+- **Below that limit, the splits can still have picked the winner.** Then the page says right under the verdict:
+  "This result rests on leaving out 20 tasks on which people were split, and more of those splits are about
+  model-b, which is ahead, than about model-a." Let a third person settle them before you rely on the result. No
+  rule can see it when two people are fooled by the same answers.
 - **They can have made a tie too.** If one person takes some wrong answers of the weaker model for right, the two
   models look more alike. The page then says the same under the tie, about the tied model with the most splits. With
   three models or more, it compares with the model that has the fewest splits, so yet another one can have more.
@@ -390,8 +406,9 @@ fields:
 | `pairs[].gaps_decide` | `true` if the pair would be better or tied on the marked tasks alone, but missing results could change that. `result` is then `not_settled` |
 | `missing` | `null`, or for each model the number of answers, of those without a mark and of failed requests, and how many tasks that leaves open. With `--people` it also has `left_open`, the tasks for which people left the model's answer open, `split`, those on which they were split evenly if that counts as open, and `not_marked`, those for which the model had no answer when the review was made. There, `request_failed` counts tasks too. `tasks_asked` counts the tasks that every model was asked. `could_change_result` is `true` if there is no result now and some way of filling the gaps gives "better" or "tied" (with three or more models, a rare way can be missed). It is `false` next to a result, because a result is only given if it holds for every way. `result_without_them` is what the marked tasks alone would have said |
 | `commands_for_gaps` | Only if there is no result, missing answers or marks may help and OpenBench can ask for them again: for each model, whether the command gets `marks` or `answers`, and the command. `NAME` or `FOLDER` in it is for you to fill in, because a run doesn't store the name of a key's variable and a report shows no full path |
-| `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null` |
-| `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes |
+| `recommended`, `recommended_because` | The better model (`solved_more`), or of tied models the one that is surely cheaper (`costs_less`), or `null`. Always `null` while people's marks put the result in doubt |
+| `notices` | What the report says about how far to trust the result, before anything else: that people's marks put it in doubt or can't confirm it yet, that marking isn't finished, or that it rests on leaving out split tasks. Empty if there is nothing of that kind |
+| `more_tasks` | `about` how many more, whether finding a `difference` or confirming a `tie` needs them, and the share of disagreement that this assumes. `null` if the result isn't open, and while people's marks put it in doubt |
 | `looks` | Only for a test with [planned early looks](pick.md#stop-as-soon-as-it-is-settled): how many tasks were planned (`planned_tasks`), asked (`tasks_asked`) and left out (`tasks_not_asked`), after how many tasks each look was planned (`points`), how many were taken (`looks_taken`), whether it `stopped_early`, how many tests of these models came before it (`earlier_tests`), and what each look saw (`steps`). `interval`, `p_difference`, `p_tie`, `p_difference_worst` and `more_tasks` are then `null`, because the usual ones are for a test that looks once |
 | `warnings` | For example `few_tasks`, `tasks_left_out`, `tie_not_tested` and `tie_out_of_reach` (confirming a tie would take more than 500 tasks) |
 
