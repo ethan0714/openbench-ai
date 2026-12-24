@@ -109,7 +109,8 @@ To go on without paying for them again: openbench suite run support/support.json
 ```
 
 The same command then asks only for what is missing. It says so first, with the time of the stopped
-run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. For a
+run. A run that reached `max_cost`, or whose judge or key failed, is finished the same way. A judge that
+failed is asked again, and the models only for answers that they haven't given yet. For a
 higher `max_cost`, change it in the file. What was used before still counts.
 
 - `--restart` asks everything again instead. **Use it in scheduled jobs that keep their
@@ -227,6 +228,26 @@ Adding tasks until the result pleases you gives luck new chances too: see
 has a workflow to copy. It runs a test, keeps the report and fails when the candidate is worse. It
 needs no secret as it is, because it uses mock models. It does need the first release after 0.5.1:
 older versions have no `openbench suite`.
+
+## Compare with last month
+
+The report compares the models with each other. It doesn't say when the model you use has changed
+since the last time. For that, compare two runs of the same model:
+
+```bash
+openbench runs list --model MODEL-A
+openbench verdict --runs OLD NEW --gap 0.1
+```
+
+1. `runs list` shows the date of each run. Take the ID of last month's run for `OLD`, and that of the
+   newest one for `NEW`. For a test with repetitions, take the group IDs (`grp_...`, in the last column
+   without the `#` and the number after it).
+2. `verdict` says which of the two runs solved more of these tasks, or that it isn't settled. Use the
+   gap from your test file. A test without checklists also needs its metric, such as `--metric accuracy`.
+
+This is a fair comparison only if both runs had the same tasks, settings and judge. Then a real difference
+means that the provider has changed something behind the same name. `runs show RUN` gives the time of a
+run and how many answers its scores rest on.
 
 ## Which runs belong to the test
 
