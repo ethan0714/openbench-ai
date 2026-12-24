@@ -17,7 +17,6 @@ Safety rules:
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +38,7 @@ from openbench.html_report import (
     ranking_html_body,
     render_html,
 )
+from openbench.jsonread import read_json
 from openbench.performance import (
     extract_run_latency_and_cost_per_item,
     format_cost_amount,
@@ -266,7 +266,7 @@ class Dashboard:
                 run,
                 status_badge(r.status, v),
                 f"{esc(getattr(r, 'dataset_identifier', '') or '—')}<small>{provider}</small>",
-                f"{esc(r.completed_items)}/{esc(r.total_items)}",
+                esc(v.items(r)),
                 scores or "—",
                 esc(self._estimated_cost(perf)),
                 esc(self._token_total(perf, v)),
@@ -395,7 +395,7 @@ class Dashboard:
             [t("mock_provider"), fmt(rec.is_mock_provider)],
             [t("dataset"), f"{rec.dataset_identifier} v{rec.dataset_version}"],
             [t("dataset_checksum"), rec.dataset_checksum],
-            [t("items"), f"{rec.completed_items}/{rec.total_items}"],
+            [t("items"), v.items(rec)],
             [t("tokens"), tokens_text],
             [t("estimated_cost"), cost_text],
             [t("median_latency"), median_text],
@@ -585,7 +585,7 @@ class Dashboard:
         route = "/reports/" + name
 
         try:
-            payload = json.loads(text)
+            payload = read_json(text)
             if not isinstance(payload, dict):
                 return None
             if view == "standalone":
